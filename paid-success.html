@@ -1145,7 +1145,8 @@ B）Aができない／設計図が消えている（最後の手段）
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             event:     "purchase",
-            profile:   sess?.profile || {},
+            // 見立てた相手タイプは（推定）付きで記録（chat.html の profileForLog と同じ）
+            profile:   (() => { const pr = sess?.profile || {}; return pr.targetLoveEstimated && pr.targetLove ? { ...pr, targetLove: pr.targetLove + "（推定）" } : pr; })(),
             tier:      tier,
             price:     tierPriceMap[tier] || 480,
             plan_name: tierNameMap[tier]  || "不明",

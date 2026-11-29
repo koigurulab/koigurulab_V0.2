@@ -931,6 +931,34 @@ const profile = {
 };
 
 /* ===========================
+   相手の恋愛16タイプ見立て（4問）
+   LOVE16_DEF の4文字コード：L/F（リード/フォロー）C/A（甘えたい/受け止める）
+   R/P（現実的/情熱的）O/E（自由・楽観/まじめ・一途）
+   =========================== */
+const PARTNER_Q = {
+  pLead:    { choices:["相手のほうが多い","こっちのほうが多い"],       letters:["L","F"] },
+  pCuddle:  { choices:["甘えてくるほう","受け止めてくれるほう"],       letters:["C","A"] },
+  pPassion: { choices:["冷静で現実的","気持ちで動く・熱くなる"],       letters:["R","P"] },
+  pFree:    { choices:["気分屋で自由","まじめで一途"],                 letters:["O","E"] }
+};
+function estimatePartnerLove(p){
+  const code = ["pLead","pCuddle","pPassion","pFree"].map(k => {
+    const q = PARTNER_Q[k];
+    const i = q.choices.indexOf(String(p[k] || "").trim());
+    return q.letters[i === 1 ? 1 : 0]; // 自由入力などで一致しない時は左側の選択肢扱い
+  }).join("");
+  return Object.keys(LOVE16_DEF).find(name => LOVE16_DEF[name].code === code) || "";
+}
+// ログ送信用：見立てた相手タイプには（推定）を付けて、自己申告と区別できるようにする
+function profileForLog(p){
+  const src = p || {};
+  return {
+    ...src,
+    targetLove: src.targetLoveEstimated && src.targetLove ? `${src.targetLove}（推定）` : (src.targetLove || "")
+  };
+}
+
+/* ===========================
    3) ステップ定義（インテーク）
    =========================== */
 const steps = [
@@ -941,6 +969,16 @@ const steps = [
   { key:"targetGender",kind:"choice", ask:`恋愛対象の性別は？`,                               choices:TARGET_GENDER },
   { key:"targetMBTI",  kind:"choice", ask:`相手のMBTIが分かれば教えてくれ`,                   choices:MBTI_LIST },
   { key:"targetLove",  kind:"choice", ask:`相手の恋愛16タイプは分かるかの？`,                 choices:LOVE16_LIST },
+  // 相手の恋愛16タイプが「わからない」ときだけ、4問で見立てる（ログ上、相手タイプ不明の人は購入率が約1/9）
+  { key:"pLead",    kind:"choice", when:(p)=>p.targetLove==="わからない",
+    ask:`わからんか、心配いらんぞ。わしが4つの質問で相手のタイプを見立ててやろう。直感で答えてくれ。① デートの行き先や連絡、主導権をにぎるのはどっちが多い？`,
+    choices:PARTNER_Q.pLead.choices },
+  { key:"pCuddle",  kind:"choice", when:(p)=>p.targetLove==="わからない",
+    ask:`② 相手は、甘えてくるほう？それとも受け止めてくれるほう？`,          choices:PARTNER_Q.pCuddle.choices },
+  { key:"pPassion", kind:"choice", when:(p)=>p.targetLove==="わからない",
+    ask:`③ 恋のことになると、相手は冷静？それとも気持ちで動く？`,            choices:PARTNER_Q.pPassion.choices },
+  { key:"pFree",    kind:"choice", when:(p)=>p.targetLove==="わからない",
+    ask:`④ 最後じゃ。相手はどっちに近い？`,                                  choices:PARTNER_Q.pFree.choices },
   { key:"ageRange",    kind:"choice", ask:`お主の年齢はどのあたりじゃ？`,                   choices:["18〜19","20〜22","23〜25","26〜29","30〜34","35以上"] },
   { key:"status",      kind:"choice", ask:`学生か、社会人か？`,                               choices:["大学生・専門学生","社会人1〜3年目","社会人4年目以上","フリーター","その他（下に書く）"] },
   { key:"relation",    kind:"choice", ask:`相手との関係は？（交際の長さなどは下に書いてもよいぞ）`, choices:["片思い","いい感じ（付き合う前）","付き合っている","別れた・復縁したい","その他（下に書く）"] },
@@ -1079,6 +1117,7 @@ async function onAnswer(valueRaw){
     await quickAcknowledge(s.key, value);
 
  idx++;
+ skipInactiveSteps();
 
 // ★インテーク完了：インテーク用ボタン群を消す（完了時だけ）
 if (idx >= steps.length) {
@@ -1104,7 +1143,7 @@ if (idx < steps.length) {
   if (!window.KOI_TEST) fetch("/api/log", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ event: "intake_complete", profile })
+    body: JSON.stringify({ event: "intake_complete", profile: profileForLog(profile) })
   }).catch(e => console.warn("log failed:", e));
 
   await startFirstTurn();
@@ -1123,6 +1162,26 @@ if (idx < steps.length) {
    5) インテーク時の一言コメント
    =========================== */
 async function quickAcknowledge(key, value){
+  // 相手タイプ「わからない」→ 次の見立て質問がすぐ出るので、ここでは何も言わない
+  if (key === "targetLove" && value === "わからない") return;
+
+  // 見立て質問（4問）：最後の1問でタイプを決めて、通常の相手タイプ解説につなぐ
+  if (PARTNER_Q[key]) {
+    if (key !== "pFree") {
+      addAssistant({ pLead:"ふむ。", pCuddle:"なるほどのう。", pPassion:"うむ、見えてきたぞ。" }[key]);
+      return;
+    }
+    const guess = estimatePartnerLove(profile);
+    if (guess) {
+      profile.targetLove = guess;
+      profile.targetLoveEstimated = true;
+      track('partner_type_estimated', { type: guess });
+      return quickAcknowledge("targetLove", guess);
+    }
+    addAssistant("ふむ、相手のことは話を聞きながら見ていこう。");
+    return;
+  }
+
   try {
     const me = profile.gender === "男性" ? "俺" : "私";
 
@@ -1291,7 +1350,7 @@ MBTI説明: ${dMbti ? dMbti.summary : "情報なし"}
 これは『相手』の恋愛16タイプを受け取った場面じゃ。
 
 出力条件：
-・最初の1文は「承知したぞ。「${value}」タイプの${targetLabel}か…。」で始める。
+・最初の1文は「${profile.targetLoveEstimated ? `お主の答えから見立てると、相手は「${value}」タイプに近そうじゃ。` : `承知したぞ。「${value}」タイプの${targetLabel}か…。`}」で始める。
 ・続く3〜4文で、この恋愛16タイプの
 　「優しさ／自由さ」「小悪魔っぽさ」「距離の取り方」などを占いっぽく語る。
 ・相手MBTI情報（${tMbti || "不明"}）がある場合は、
@@ -1359,9 +1418,16 @@ MBTI説明: ${dMbti ? dMbti.summary : "情報なし"}
 /* ===========================
    6) 質問表示（インテーク）
    =========================== */
+// 条件付きステップ（when が false）は飛ばす
+function skipInactiveSteps(){
+  while (idx < steps.length && typeof steps[idx].when === "function" && !steps[idx].when(profile)) idx++;
+}
+
 function showAsk(){
   choicesWrap.innerHTML = "";
   freeInput.value = "";
+  skipInactiveSteps();
+  if (idx >= steps.length) return;
   const s = steps[idx];
 
   // 診断ページで選んだMBTIがあれば、聞き直さずにそのまま回答する
@@ -1780,7 +1846,7 @@ function buildPartnerSummary(profile){
   const dLove = love && LOVE16_DEF[love] ? LOVE16_DEF[love].summary : "";
   let lines = [];
   if (mbti) lines.push(`相手は ${mbti} として、${dMbti || "その場の状況を見て動きやすいタイプ"}`);
-  if (love) lines.push(`恋愛16タイプ「${love}」として、${dLove || "恋愛の温度が場面によって揺れやすい"}`);
+  if (love) lines.push(`恋愛16タイプ「${love}」${profile.targetLoveEstimated ? "（本人の回答から見立てたタイプ）" : ""}として、${dLove || "恋愛の温度が場面によって揺れやすい"}`);
   if (!lines.length) lines.push("相手のタイプ情報は少ないが、その時のノリや感覚で動きやすい可能性がある。");
   return lines.join(" / ");
 }
@@ -1976,6 +2042,7 @@ function saveDraft(phase, paywallToken) {
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify({
       phase,
+      v: 2, // v2: 相手タイプ見立ての4問を追加（targetLoveの後ろに4ステップ）
       idx,
       profile: { ...profile },
       history: history.map(m => ({ role: m.role, content: m.content })),
@@ -2023,6 +2090,9 @@ function restoreFromDraft(draft) {
   (draft.history || []).forEach(m => history.push({ role: m.role, content: m.content }));
   freeTurnsDone = draft.freeTurnsDone || 0;
   idx = draft.idx || 0;
+  // v1の下書き（見立て4問の追加前）は、targetLoveより後ろの位置を4つずらす
+  const tlIdx = steps.findIndex(st => st.key === "targetLove");
+  if (draft.phase === "intake" && (draft.v || 1) < 2 && idx > tlIdx) idx += 4;
 
   // ── 復元バー表示（「最初からやり直す」ボタン付き）──
   const bar = document.createElement("div");
@@ -2226,7 +2296,7 @@ hideProgress();
     if (!window.KOI_TEST) fetch("/api/log", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: "free_report_shown", profile, report: freeReportText || "" })
+      body: JSON.stringify({ event: "free_report_shown", profile: profileForLog(profile), report: freeReportText || "" })
     }).catch(e => console.warn("free report log failed:", e));
 
     // 3) token発行 → 保存（決済後に有料生成に使う）
