@@ -74,3 +74,11 @@ python3 tools/tiktok/make_ig.py "<投稿用>/N週目" "<投稿用>/N週目_Insta
 - 占いばあやの書き出し：`python3 tools/tiktok/render_baya.py <背景画像フォルダ> <出力フォルダ>`（原稿は baya_posts.py、18枚形式）。1本の合計が3.8MBを超えたら JPEG の画質を80に落とす。
 - 曲は OKOJO「一生のお願い」（検索で出る）。「かたわれ時」は検索で出なかった。
 - 注意（2026/11/28）：占いばあやで3本を十数分で続けて予約したところ、TikTok側から「Access Denied」が出て TikTok Studio が開けなくなった。1本ごとに5分ほど間を空け、Access Denied が出たらその日はやめる（何度も開き直さない）。写真のアップロードが「0枚の写真がアップロードされました」のまま進まない時は、「破棄」で下書きを消してからやり直す。
+
+## 10. 復縁シリーズ（2026/11/29〜、MBTI以外の切り口の実験）
+- 原稿は `fukuen_posts.py`（A=別れ方チェック型 B=やめておけ型 C=時間軸型 D=相談実演型 E=恋愛16タイプ型）。書き出しは `render_fukuen.py <背景画像フォルダ> <出力フォルダ>`。
+- 1日2本：MBTIは毎日20:00、復縁は夜22:30と昼12:30を混ぜる（1週目：11/29 22:30 D、11/30 12:30 A、12/1 22:30 E、12/2 12:30 B、12/3 22:30 C）。TikTokとInstagramの両方に同じ日時で予約。
+- TikTokのタイトル欄は `tiktok_title`、説明は `caption`。曲はTikTokだけ「デート - RADWIMPS」（「最近」タブ）。
+- Browser 1（恋愛仙人）の Claude in Chrome は `find` が使えない（OAuthのエラー）。ファイル入力は JS で aria-label を付け、`read_page filter=all` で ref を探す（TikTokは ref_86〜87、Instagramはダイアログの ref_35 を ref_id 指定で読むと ref_42）。
+- Instagramのキャプション入力後に Escape を押すと「投稿を破棄しますか？」が出る。押さない（出たら「キャンセル」）。日付は右矢印で翌月、時刻は `[aria-label=Hours]` と `[aria-label=Minutes]` を JS で focus してから入力（24時間表記）。
+- 画面の高さが 720 の時の座標：TikTok の日付欄 (387,498)、時刻欄 (583,498)、カレンダー最終行 y=445、投稿予約ボタンは JS で scrollIntoView してから (380,670)。
