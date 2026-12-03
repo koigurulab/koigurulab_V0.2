@@ -393,6 +393,34 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
+    /* ¥3,980（仙人の秘伝書）：相性マップ・取扱説明書・未来シナリオ */
+    .compat-card{
+      background: #fff;
+      border: 1px solid #f3d6d6;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+    }
+    .compat-head{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-weight: 800;
+      font-size: 14px;
+      margin-bottom: 4px;
+    }
+    .compat-row{ font-size: 14px; line-height: 1.6; margin-top: 2px; }
+    .match-badge{
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 800;
+      border-radius: 999px;
+      padding: 2px 10px;
+    }
+    .match-good{ background: #e8f7ee; color: #1f7a45; }
+    .match-ok{ background: #fff7e6; color: #a15c00; }
+    .match-gap{ background: #fdecec; color: #b42318; }
     @media (max-width: 520px){
       .go-stop-grid{ grid-template-columns: 1fr; }
       .week-table{ font-size: 12px; }
@@ -639,8 +667,8 @@
       html += '</div>';
     }
 
-    // ¥1,980専用セクション
-    if (tier === "1980") {
+    // ¥1,980以上のセクション（¥3,980は¥1,980の付録を全部含む）
+    if (tier === "1980" || tier === "3980") {
       // 脈あり/撤退判定表
       if (tools.pursuit_judgment) {
         html += '<div class="appendix-section">';
@@ -694,6 +722,66 @@
           html += '<div class="day-row"><span class="day-label do">やること</span>' + escHtml(d.action) + '</div>';
           html += '<div class="day-row"><span class="day-label dont">やらないこと</span>' + escHtml(d.avoid) + '</div>';
           html += '<div class="day-row"><span class="day-label check">確かめること</span>' + escHtml(d.checkpoint) + '</div>';
+          html += '</div>';
+        });
+        html += '</div>';
+      }
+    }
+
+    // ¥3,980（仙人の秘伝書）専用セクション
+    if (tier === "3980") {
+      // あの人とお主の相性マップ
+      const cm = tools.compat_map;
+      if (cm && Array.isArray(cm.axes) && cm.axes.length) {
+        const matchCls = { "ぴったり": "match-good", "まあまあ": "match-ok", "すれ違いやすい": "match-gap" };
+        html += '<div class="appendix-section">';
+        html += '<div class="appendix-section-title">🗺️ あの人とお主の相性マップ</div>';
+        cm.axes.forEach(a => {
+          html += '<div class="compat-card">';
+          html += '<div class="compat-head"><span>' + escHtml(a.axis) + '</span><span class="match-badge ' + (matchCls[a.match] || "match-ok") + '">' + escHtml(a.match) + '</span></div>';
+          html += '<div class="compat-row">🙋 お主：' + escHtml(a.self) + '</div>';
+          html += '<div class="compat-row">👤 あの人：' + escHtml(a.partner) + '</div>';
+          html += '<div class="compat-row">💡 ' + escHtml(a.tip) + '</div>';
+          html += '</div>';
+        });
+        if (cm.overall) html += '<div class="appendix-text-block">' + escHtml(cm.overall) + '</div>';
+        html += '</div>';
+      }
+
+      // あの人の取扱説明書
+      const pm = tools.partner_manual;
+      if (pm) {
+        html += '<div class="appendix-section">';
+        html += '<div class="appendix-section-title">📖 あの人の取扱説明書</div>';
+        if (pm.summary) html += '<div class="appendix-text-block" style="margin-bottom:10px;">' + escHtml(pm.summary) + '</div>';
+        html += '<div class="go-stop-grid">';
+        html += '<div class="go-col"><div class="go-col-title">😊 喜ぶこと</div><ul>';
+        (pm.likes || []).forEach(s => { html += '<li>' + escHtml(s) + '</li>'; });
+        html += '</ul></div>';
+        html += '<div class="stop-col"><div class="stop-col-title">💣 地雷</div><ul>';
+        (pm.landmines || []).forEach(s => { html += '<li>' + escHtml(s) + '</li>'; });
+        html += '</ul></div></div>';
+        if (pm.heart_moves && pm.heart_moves.length) {
+          html += '<div class="branch-block" style="margin-top:10px;"><div class="branch-block-title">💓 心が動く瞬間</div><ul class="ng-list" style="list-style:disc;padding-left:18px;">';
+          pm.heart_moves.forEach(s => { html += '<li style="border:none;padding:2px 0;">' + escHtml(s) + '</li>'; });
+          html += '</ul></div>';
+        }
+        if (pm.when_down) {
+          html += '<div class="branch-block"><div class="branch-block-title">🌧️ 不機嫌・落ち込んでいる時は</div><div style="font-size:14px;line-height:1.7;">' + escHtml(pm.when_down) + '</div></div>';
+        }
+        html += '</div>';
+      }
+
+      // 3ヶ月先までの未来シナリオ
+      if (tools.future_scenarios && tools.future_scenarios.length) {
+        html += '<div class="appendix-section">';
+        html += '<div class="appendix-section-title">🔮 3ヶ月先までの未来シナリオ</div>';
+        tools.future_scenarios.forEach(f => {
+          html += '<div class="day-card">';
+          html += '<div class="day-card-title">' + escHtml(f.pattern) + '</div>';
+          html += '<div class="day-row"><span class="day-label do">1ヶ月後</span>' + escHtml(f.one_month) + '</div>';
+          html += '<div class="day-row"><span class="day-label check">3ヶ月後</span>' + escHtml(f.three_months) + '</div>';
+          html += '<div class="day-row"><span class="day-label dont">分かれ道</span>' + escHtml(f.turning_point) + '</div>';
           html += '</div>';
         });
         html += '</div>';
@@ -942,7 +1030,7 @@
         return;
       }
       const vTier = String(vdata.tier || "");
-      if (vTier === "480" || vTier === "980" || vTier === "1980") tier = vTier;
+      if (vTier === "480" || vTier === "980" || vTier === "1980" || vTier === "3980") tier = vTier;
     } catch (e) {
       dotsEl.classList.add("is-hidden");
       statusTextEl.textContent =
@@ -960,8 +1048,8 @@
 const gaPurchaseKey = "ga_purchase_sent_" + sessionId;
 
 if (!localStorage.getItem(gaPurchaseKey) && typeof gtag === "function") {
-  const tierPriceMap = { "480": 480, "980": 980, "1980": 1980 };
-  const tierNameMap = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書" };
+  const tierPriceMap = { "480": 480, "980": 980, "1980": 1980, "3980": 3980 };
+  const tierNameMap = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
   const price = tierPriceMap[tier] || 480;
 
   gtag('event', 'purchase', {
@@ -1104,8 +1192,8 @@ B）Aができない／設計図が消えている（最後の手段）
       clearProgressTimers();
       saveReport(token, { text: outEl.textContent, tier, tools: null });
 
-      // ===== 付録ツール生成（tier 980/1980のみ）=====
-      if (tier === "980" || tier === "1980") {
+      // ===== 付録ツール生成（tier 980/1980/3980）=====
+      if (tier === "980" || tier === "1980" || tier === "3980") {
         statusTextEl.textContent = "付録ツールを生成しておる…（もう少しじゃ）";
         try {
           const toolsRes = await fetch("/api/paid-tools", {
@@ -1137,8 +1225,8 @@ B）Aができない／設計図が消えている（最後の手段）
       const purchaseLogKey = "koi_purchase_log_" + sessionId;
       if (!localStorage.getItem(purchaseLogKey)) {
         localStorage.setItem(purchaseLogKey, "1");
-        const tierPriceMap = { "480": 480, "980": 980, "1980": 1980 };
-        const tierNameMap  = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書" };
+        const tierPriceMap = { "480": 480, "980": 980, "1980": 1980, "3980": 3980 };
+        const tierNameMap  = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
         const sess = safeJsonParse(localStorage.getItem(`koi_session_${token}`));
         fetch("/api/log", {
           method: "POST",

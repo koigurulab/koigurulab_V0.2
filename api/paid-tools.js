@@ -1,5 +1,5 @@
 // /api/paid-tools.js
-// 付録ツール生成API（¥980/¥1,980専用）
+// 付録ツール生成API（¥980/¥1,980/¥3,980）
 // summaryJson + tier を受け取り、LINEテンプレ・NGチェックリスト等の構造化JSONを返す
 
 export default async function handler(req, res) {
@@ -16,11 +16,12 @@ export default async function handler(req, res) {
     }
 
     const tierStr = String(tier || "980");
-    if (tierStr !== "980" && tierStr !== "1980") {
-      return res.status(400).json({ error: "tier must be 980 or 1980" });
+    if (tierStr !== "980" && tierStr !== "1980" && tierStr !== "3980") {
+      return res.status(400).json({ error: "tier must be 980, 1980 or 3980" });
     }
 
-    const is1980 = tierStr === "1980";
+    const is3980 = tierStr === "3980";
+    const is1980 = tierStr === "1980" || is3980; // ¥3,980は¥1,980の付録を全部含む
 
     const SYSTEM_PROMPT = `
 あなたは「恋ぐるラボ」の付録ツール生成AIです。
@@ -177,7 +178,76 @@ export default async function handler(req, res) {
       },
     };
 
-    const schema = is1980 ? schema1980 : schema980;
+    // ¥3,980用スキーマ（1980の全内容 + 未来シナリオ・あの人の取扱説明書・相性マップ）
+    const strArr = (min, max) => ({ type: "array", minItems: min, maxItems: max, items: { type: "string" } });
+    const schema3980 = {
+      type: "object",
+      additionalProperties: false,
+      required: [...schema1980.required, "future_scenarios", "partner_manual", "compat_map"],
+      properties: {
+        ...schema1980.properties,
+        future_scenarios: {
+          type: "array",
+          minItems: 3,
+          maxItems: 3,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["pattern", "one_month", "three_months", "turning_point"],
+            properties: {
+              pattern: { type: "string" },
+              one_month: { type: "string" },
+              three_months: { type: "string" },
+              turning_point: { type: "string" },
+            },
+          },
+        },
+        partner_manual: {
+          type: "object",
+          additionalProperties: false,
+          required: ["summary", "likes", "landmines", "heart_moves", "when_down"],
+          properties: {
+            summary: { type: "string" },
+            likes: strArr(4, 6),
+            landmines: strArr(4, 6),
+            heart_moves: strArr(3, 5),
+            when_down: { type: "string" },
+          },
+        },
+        compat_map: {
+          type: "object",
+          additionalProperties: false,
+          required: ["axes", "overall"],
+          properties: {
+            axes: {
+              type: "array",
+              minItems: 6,
+              maxItems: 6,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["axis", "self", "partner", "match", "tip"],
+                properties: {
+                  axis: { type: "string" },
+                  self: { type: "string" },
+                  partner: { type: "string" },
+                  match: { type: "string", enum: ["ぴったり", "まあまあ", "すれ違いやすい"] },
+                  tip: { type: "string" },
+                },
+              },
+            },
+            overall: { type: "string" },
+          },
+        },
+      },
+    };
+
+    const schema = is3980 ? schema3980 : (is1980 ? schema1980 : schema980);
+
+    const EXTRA_3980 = `
+8. future_scenarios（3パターン）: 3ヶ月先までの未来シナリオ。pattern は、うまく進んだ場合／今のまま進んだ場合／こじれた場合 の3つ。one_month（1ヶ月後の二人）、three_months（3ヶ月後の二人）、turning_point（その未来に分かれる分かれ道と、そこでお主がやること）。どれも summaryJson の事実と本文の進め方から考え、断定しすぎず、仙人の見立てとして書く。
+9. partner_manual: あの人の取扱説明書。summary（あの人はどんな人かを1〜2文）、likes（あの人が喜ぶこと）、landmines（あの人の地雷）、heart_moves（あの人の心が動く瞬間）、when_down（あの人が不機嫌・落ち込んでいる時の接し方、100〜200字）。あの人のMBTI・恋愛タイプの傾向と、summaryJsonにあるあの人の言動から作る。本文の【7】相手の心理スイッチと同じ文章の繰り返しにせず、日常で使える短い行動の形にする。
+10. compat_map: あの人とお主の相性マップ。axes は次の6つをこの順で必ず使う：連絡のペース／会うペース／気持ちの伝え方／すれ違った時の反応／安心するポイント／ひとりの時間。各項目に self（お主の傾向）、partner（あの人の傾向）、match（ぴったり／まあまあ／すれ違いやすい のどれか）、tip（ずれを埋めるひと工夫）。overall は二人の相性の総まとめ（150〜250字、良いところから書く）。二人のMBTI・恋愛タイプと summaryJson の事実から作る。`;
 
     // 完全版の本文（あれば）。食い違い防止のために渡す。長すぎる場合は切り詰める
     const reportPart = (typeof reportText === "string" && reportText.trim())
@@ -185,7 +255,7 @@ export default async function handler(req, res) {
       : "";
 
     const userPrompt = is1980
-      ? `次の summaryJson をもとに、個別戦略書（¥1,980）の付録ツールを生成してください。
+      ? `次の summaryJson をもとに、${is3980 ? "仙人の秘伝書（¥3,980）" : "個別戦略書（¥1,980）"}の付録ツールを生成してください。
 
 生成内容：
 1. line_templates（10本）: 状況別LINEテンプレート。situation（どんな時に使う）、message（送る文面）、timing（いつ送るべきか）、avoid（この文面のNG使い方）
@@ -194,7 +264,7 @@ export default async function handler(req, res) {
 4. next_action: 今週中にやるべきこと（100〜200字）
 5. pursuit_judgment: 脈ありサイン（go_signals）と撤退サイン（stop_signals）の判定表
 6. branch_scenario: 返信が来た場合（if_reply: パターン別の次の一手）と来なかった場合（if_no_reply: 待つ日数・次のメッセージ・撤退の目安）
-7. week_plan: 7日間の行動プラン。各日に action（やること）、avoid（やらないこと）、checkpoint（確認ポイント）
+7. week_plan: 7日間の行動プラン。各日に action（やること）、avoid（やらないこと）、checkpoint（確認ポイント）${is3980 ? EXTRA_3980 : ""}
 
 summaryJson:
 ` + JSON.stringify(summaryJson, null, 2) + reportPart
@@ -225,7 +295,7 @@ summaryJson:
         response_format: {
           type: "json_schema",
           json_schema: {
-            name: is1980 ? "paid_tools_1980" : "paid_tools_980",
+            name: is3980 ? "paid_tools_3980" : (is1980 ? "paid_tools_1980" : "paid_tools_980"),
             strict: true,
             schema,
           },
