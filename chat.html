@@ -2096,7 +2096,7 @@ async function startCheckout(token, tier) {
   const r = await fetch("/api/create-checkout-session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, tier: tier || "480" }),
+    body: JSON.stringify({ token, tier: tier || "980" }),
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`checkout-session error: ${r.status} ${text}`);
@@ -2299,9 +2299,11 @@ function buildPaywallToc(token) {
     ["4", partner, ""],
     ["5", "お主専用の自分ルール", ""],
     ["6", "これからの進め方 3案", ""],
-    ["7", "あの人の心理スイッチ", "¥980〜"],
-    ["8", "うまくいかない時の回避策", "¥1,980"],
-    ["付録", "そのまま送れるLINE 3本／10本", "¥980〜"],
+    ["7", "あの人の心理スイッチ", ""],
+    ["8", "うまくいかない時の回避策", "¥1,980〜"],
+    ["9", "あの人の本音（心の声）", "¥3,980"],
+    ["付録", "そのまま送れるLINE 3本／10本", ""],
+    ["付録", "相性マップ・取扱説明書・未来シナリオ", "¥3,980"],
   ];
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const card = el("div", "toc-card");
@@ -2357,48 +2359,48 @@ function showPaywallButtons(token) {
   // その人専用の完全版の目次（失敗しても購入カードは必ず出す）
   try { block.appendChild(buildPaywallToc(token)); } catch (e) { console.warn("toc failed:", e); }
 
-  // 3-tier cards
+  // 3-tier cards（松竹梅：全プラン同じ行を並べ、上のプランほど緑チェックが増える）
+  // minTier: その行が入っている一番安いプラン
+  const PLAN_ROWS = [
+    { text: "恋のクセ5つ（完全版）", minTier: 980 },
+    { text: "しんどさの正体とほどき方", minTier: 980 },
+    { text: "二人の関係の構図", minTier: 980 },
+    { text: "あの人の心理スイッチ", minTier: 980 },
+    { text: "自分ルールと進め方3案", minTier: 980 },
+    { text: (t) => t >= 1980 ? "LINEテンプレ 10本" : "LINEテンプレ 3本", minTier: 980 },
+    { text: "返信が来ない時の次の一手", minTier: 1980 },
+    { text: "脈ありか見極める判定表", minTier: 1980 },
+    { text: "7日間アクションプラン", minTier: 1980 },
+    { text: "うまくいかない時の回避策", minTier: 1980 },
+    { text: "あの人の本音（心の声）", minTier: 3980 },
+    { text: "3ヶ月先の未来シナリオ", minTier: 3980 },
+    { text: "あの人の取扱説明書", minTier: 3980 },
+    { text: "あの人とお主の相性マップ", minTier: 3980 },
+  ];
+  const rowsFor = (tierNum) => {
+    const on = [], off = [];
+    PLAN_ROWS.forEach(r => {
+      const label = typeof r.text === "function" ? r.text(tierNum) : r.text;
+      (tierNum >= r.minTier ? on : off).push(label);
+    });
+    return { features: on, mutedFeatures: off };
+  };
   const tierData = [
-    {
+    Object.assign({
+      tier: "3980", name: "仙人の秘伝書", price: "3,980",
+      desc: "あの人の本音まで知りたい人に",
+      recommended: false,
+    }, rowsFor(3980)),
+    Object.assign({
       tier: "1980", name: "個別戦略書", price: "1,980",
-      desc: "本気で攻略したい人に",
-      features: [
-        "攻略レポートの全内容",
-        "LINEテンプレ 10本",
-        "7日間アクションプラン",
-        "脈あり／撤退 判定表",
-        "リスクシナリオ＆回避策",
-      ],
-      mutedFeatures: [],
+      desc: "次の一手まで決めたい人に",
       recommended: true,
-    },
-    {
+    }, rowsFor(1980)),
+    Object.assign({
       tier: "980", name: "攻略レポート", price: "980",
-      desc: "具体的に動きたい人に",
-      features: [
-        "診断レポートの全内容",
-        "相手の心理スイッチ解説",
-        "LINEテンプレ 3本",
-        "NG行動チェックリスト",
-        "連絡タイミングガイド",
-      ],
-      mutedFeatures: [],
+      desc: "気持ちを整理したい人に",
       recommended: false,
-    },
-    {
-      tier: "480", name: "診断レポート", price: "480",
-      desc: "まずは自分を知りたい人に",
-      features: [
-        "全7章の性格・恋愛分析",
-        "恋の5つのクセ診断",
-        "自分ルール＆行動プラン",
-      ],
-      mutedFeatures: [
-        "LINEテンプレ",
-        "NG行動チェックリスト",
-      ],
-      recommended: false,
-    },
+    }, rowsFor(980)),
   ];
 
   const wrap = document.createElement("div");

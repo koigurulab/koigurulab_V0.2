@@ -475,10 +475,10 @@
     }
     @media (max-width: 540px) {
       .plan-grid { grid-template-columns: 1fr; gap: 12px; }
-      /* 1列表示では購入画面と同じ順（¥1,980 → ¥980 → ¥480） */
-      .plan-1980 { order: 1; }
-      .plan-980 { order: 2; }
-      .plan-480 { order: 3; }
+      /* 1列表示では購入画面と同じ順（¥3,980 → ¥1,980 → ¥980） */
+      .plan-3980 { order: 1; }
+      .plan-1980 { order: 2; }
+      .plan-980 { order: 3; }
     }
 
     .plan-card {
@@ -870,47 +870,73 @@
     </div>
 
     <div class="plan-grid">
-      <!-- ¥480 -->
-      <div class="plan-card plan-480">
-        <div class="plan-name">診断レポート</div>
-        <div class="plan-price">¥480<small> /買い切り</small></div>
-        <div class="plan-desc">まず自分を知りたい人に</div>
-        <ul class="plan-features">
-          <li>全7章 性格・恋愛分析</li>
-          <li>恋のクセ5項目（詳細）</li>
-          <li>自分ルール＆行動プラン</li>
-          <li class="plan-lock">LINEテンプレ</li>
-          <li class="plan-lock">NG行動チェックリスト</li>
-          <li class="plan-lock">連絡タイミングガイド</li>
-        </ul>
-      </div>
-
       <!-- ¥980 -->
       <div class="plan-card plan-980">
         <div class="plan-name">攻略レポート</div>
         <div class="plan-price">¥980<small> /買い切り</small></div>
-        <div class="plan-desc">具体的に動きたい人に</div>
+        <div class="plan-desc">気持ちを整理したい人に</div>
         <ul class="plan-features">
-          <li>診断レポートの全内容</li>
-          <li>相手の心理スイッチ解説</li>
+          <li>恋のクセ5つ（完全版）</li>
+          <li>しんどさの正体とほどき方</li>
+          <li>二人の関係の構図</li>
+          <li>あの人の心理スイッチ</li>
+          <li>自分ルールと進め方3案</li>
           <li>LINEテンプレ 3本</li>
-          <li>NG行動チェックリスト</li>
-          <li>連絡タイミングガイド</li>
+          <li class="plan-lock">返信が来ない時の次の一手</li>
+          <li class="plan-lock">脈ありか見極める判定表</li>
+          <li class="plan-lock">7日間アクションプラン</li>
+          <li class="plan-lock">うまくいかない時の回避策</li>
+          <li class="plan-lock">あの人の本音（心の声）</li>
+          <li class="plan-lock">3ヶ月先の未来シナリオ</li>
+          <li class="plan-lock">あの人の取扱説明書</li>
+          <li class="plan-lock">あの人とお主の相性マップ</li>
         </ul>
       </div>
 
-      <!-- ¥1980 おすすめ -->
+      <!-- ¥1,980 -->
       <div class="plan-card plan-1980 featured">
         <div class="plan-rec-badge">迷ったらコレ</div>
         <div class="plan-name">個別戦略書</div>
         <div class="plan-price">¥1,980<small> /買い切り</small></div>
-        <div class="plan-desc">本気で攻略したい人に</div>
+        <div class="plan-desc">次の一手まで決めたい人に</div>
         <ul class="plan-features">
-          <li>攻略レポートの全内容</li>
+          <li>恋のクセ5つ（完全版）</li>
+          <li>しんどさの正体とほどき方</li>
+          <li>二人の関係の構図</li>
+          <li>あの人の心理スイッチ</li>
+          <li>自分ルールと進め方3案</li>
           <li>LINEテンプレ 10本</li>
+          <li>返信が来ない時の次の一手</li>
+          <li>脈ありか見極める判定表</li>
           <li>7日間アクションプラン</li>
-          <li>脈あり／撤退 判定表</li>
-          <li>リスクシナリオ＆回避策</li>
+          <li>うまくいかない時の回避策</li>
+          <li class="plan-lock">あの人の本音（心の声）</li>
+          <li class="plan-lock">3ヶ月先の未来シナリオ</li>
+          <li class="plan-lock">あの人の取扱説明書</li>
+          <li class="plan-lock">あの人とお主の相性マップ</li>
+        </ul>
+      </div>
+
+      <!-- ¥3,980 -->
+      <div class="plan-card plan-3980">
+        <div class="plan-name">仙人の秘伝書</div>
+        <div class="plan-price">¥3,980<small> /買い切り</small></div>
+        <div class="plan-desc">あの人の本音まで知りたい人に</div>
+        <ul class="plan-features">
+          <li>恋のクセ5つ（完全版）</li>
+          <li>しんどさの正体とほどき方</li>
+          <li>二人の関係の構図</li>
+          <li>あの人の心理スイッチ</li>
+          <li>自分ルールと進め方3案</li>
+          <li>LINEテンプレ 10本</li>
+          <li>返信が来ない時の次の一手</li>
+          <li>脈ありか見極める判定表</li>
+          <li>7日間アクションプラン</li>
+          <li>うまくいかない時の回避策</li>
+          <li>あの人の本音（心の声）</li>
+          <li>3ヶ月先の未来シナリオ</li>
+          <li>あの人の取扱説明書</li>
+          <li>あの人とお主の相性マップ</li>
         </ul>
       </div>
     </div>
@@ -966,7 +992,7 @@
           無料でどこまで使えますか？
           <span class="faq-toggle">+</span>
         </summary>
-        <p class="faq-a">チャット6ターン＋無料レポート（約3,000字）まで完全無料。さらに詳しいフルレポート（8,000字以上）は¥480〜の買い切り（3プランから選べます）です。</p>
+        <p class="faq-a">チャット6ターン＋無料レポート（約3,000字）まで完全無料。さらに詳しいフルレポート（約1万字）は¥980〜の買い切り（3プランから選べます）です。</p>
       </details>
 
       <details class="faq">
@@ -999,7 +1025,7 @@
        onclick="track('click_start_free',{location:'cta_bottom'})">
       ✨ 無料で恋愛仙人に相談する
     </a>
-    <p class="cta-note">フルレポートは <b>¥480〜</b> の買い切り。同じ端末ならいつでも読み返せて、PDFでも保存できます。</p>
+    <p class="cta-note">フルレポートは <b>¥980〜</b> の買い切り。同じ端末ならいつでも読み返せて、PDFでも保存できます。</p>
   </div>
 </section>
 

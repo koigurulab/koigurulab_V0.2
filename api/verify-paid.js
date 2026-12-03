@@ -114,7 +114,8 @@ export default async function handler(req, res) {
       status,
       // フロント側で必要なら参照できるように最小限返す
       session_id: data.id,
-      tier: data.metadata?.tier || "480",
+      // 実際に支払われた金額でプランを決める（金額が想定外の時だけmetadata.tierを使う）
+      tier: ({ 480: "480", 980: "980", 1980: "1980", 3980: "3980" })[data.amount_total] || data.metadata?.tier || "480",
     });
   } catch (err) {
     return res.status(500).json({

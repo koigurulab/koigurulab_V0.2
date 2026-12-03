@@ -14,14 +14,19 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Invalid body. Expected { token }" });
     }
 
-    // tier別の価格ID選択（デフォルト: ¥480）
-    const tierStr = String(tier || "480");
+    // tier別の価格ID選択。知らないtierは断る（別の価格で決済されて、metadata.tierだけ違う値になるのを防ぐ）
+    // ¥480は購入画面に出していないが、古い画面からの購入に備えて残す
+    const tierStr = String(tier || "980");
     const priceMap = {
       "480":  (process.env.STRIPE_PRICE_ID || "").trim(),
       "980":  (process.env.STRIPE_PRICE_ID_980 || "").trim(),
       "1980": (process.env.STRIPE_PRICE_ID_1980 || "").trim(),
+      "3980": (process.env.STRIPE_PRICE_ID_3980 || "").trim(),
     };
-    const priceId = priceMap[tierStr] || priceMap["480"];
+    if (!Object.prototype.hasOwnProperty.call(priceMap, tierStr)) {
+      return res.status(400).json({ error: "Unknown tier: " + tierStr });
+    }
+    const priceId = priceMap[tierStr];
     if (!priceId) return res.status(500).json({ error: "Missing STRIPE_PRICE_ID for tier " + tierStr });
 
     // 成功/キャンセルの戻り先（同一ドメイン）
