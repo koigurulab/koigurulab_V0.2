@@ -32,6 +32,7 @@ export default async function handler(req, res) {
 - LINEの文面（line_templates[].message と branch_scenario.if_no_reply.next_message）だけは、お主が相手にそのまま送る自然な話し言葉で書く。仙人口調にしない。
 - line_templates はすべて相手に送るためのLINE文面にする。自分に言い聞かせる言葉やメモは入れない。
 - ダブルクォーテーション（“ ” や " "）で言葉を囲まない。
+- 命令形（〜せよ、〜べし、〜控えよ）は使わない。〜するとよい、〜じゃ のように、寄り添って勧める言い方にする。
 
 内容：
 - summaryJsonにない事実は作らない（捏造禁止）。言い換えは可。
@@ -246,8 +247,8 @@ export default async function handler(req, res) {
 
     const EXTRA_3980 = `
 8. future_scenarios（3パターン）: 3ヶ月先までの未来シナリオ。pattern は、うまく進んだ場合／今のまま進んだ場合／こじれた場合 の3つ。one_month（1ヶ月後の二人）、three_months（3ヶ月後の二人）、turning_point（その未来に分かれる分かれ道と、そこでお主がやること）。どれも summaryJson の事実と本文の進め方から考え、断定しすぎず、仙人の見立てとして書く。
-9. partner_manual: あの人の取扱説明書。summary（あの人はどんな人かを1〜2文）、likes（あの人が喜ぶこと）、landmines（あの人の地雷）、heart_moves（あの人の心が動く瞬間）、when_down（あの人が不機嫌・落ち込んでいる時の接し方、100〜200字）。あの人のMBTI・恋愛タイプの傾向と、summaryJsonにあるあの人の言動から作る。本文の【7】相手の心理スイッチと同じ文章の繰り返しにせず、日常で使える短い行動の形にする。
-10. compat_map: あの人とお主の相性マップ。axes は次の6つをこの順で必ず使う：連絡のペース／会うペース／気持ちの伝え方／すれ違った時の反応／安心するポイント／ひとりの時間。各項目に self（お主の傾向）、partner（あの人の傾向）、match（ぴったり／まあまあ／すれ違いやすい のどれか）、tip（ずれを埋めるひと工夫）。overall は二人の相性の総まとめ（150〜250字、良いところから書く）。二人のMBTI・恋愛タイプと summaryJson の事実から作る。`;
+9. partner_manual: あの人の取扱説明書。summary（あの人はどんな人かを1〜2文）、likes（あの人が喜ぶこと。普段のやり取りで使えるもの）、landmines（あの人の地雷）、heart_moves（あの人の気持ちが恋愛寄りに動く具体的な場面。likesと同じ内容にしない）、when_down（あの人が不機嫌・落ち込んでいる時の接し方、100〜200字）。あの人のMBTI・恋愛タイプの傾向と、summaryJsonにあるあの人の言動から作る。本文の【7】相手の心理スイッチと同じ文章の繰り返しにせず、日常で使える短い行動の形にする。
+10. compat_map: あの人とお主の相性マップ。axes は次の6つをこの順で必ず使う：連絡のペース／会うペース／気持ちの伝え方／すれ違った時の反応／安心するポイント／ひとりの時間。各項目に self（お主の傾向）、partner（あの人の傾向）、match（ぴったり／まあまあ／すれ違いやすい のどれか）、tip（ずれを埋めるひと工夫）。overall は二人の相性の総まとめ（150〜250字）。必ず二人の相性の良いところから書き始め、そのあとにずれと、その埋め方を書く。二人のMBTI・恋愛タイプと summaryJson の事実から作る。`;
 
     // 完全版の本文（あれば）。食い違い防止のために渡す。長すぎる場合は切り詰める
     const reportPart = (typeof reportText === "string" && reportText.trim())
