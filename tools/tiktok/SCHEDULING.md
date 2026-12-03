@@ -85,7 +85,7 @@ python3 tools/tiktok/make_ig.py "<投稿用>/N週目" "<投稿用>/N週目_Insta
 
 ## 11. 2週目（12/5〜12/11）
 - 書き出しは共通スクリプト `render_set.py <モジュール:リスト名> <背景画像フォルダ> <出力フォルダ>`（01〜08.jpg と投稿文.txt。投稿文.txt の1行目は TikTok のタイトル欄、2行目が説明）。
-  - MBTI 20:00：`week2_posts:WEEK2`（INFJ・ENFPクリスマス・ESFP・ISFP・ESFJクリスマス・ENTP・ISFJ冷める瞬間）
+  - MBTI 20:00：`week2_posts:WEEK2`。表紙の型（本気で好きになった時／恋で一番しんどいこと）とタイプを掛け合わせた実験（ESFJ本気・ENFPしんどい・ISFJ本気・INFJしんどい・ESFP本気・ISFPしんどい・ENTP本気）。初案はMacの 投稿用/_旧案 に退避
   - 2本目：`week2_slot2_posts:WEEK2_SLOT2`（各 dict の `slot` が予約日時。昼12:30と夜22:30を交互に置き、時間帯を比べる）
   - 占いばあや：`render_baya.py <背景> <出力> baya_w2_1 baya_w2_2 baya_w2_3`（12/6・12/8・12/10 の21:00）
 - 書き出し後の確認：`render_tiktok.layout` で各行が折り返していないか、“ ” が入っていないかを機械的に見てから、一覧画像を目で見る。表紙は1行9文字前後までにする（それ以上は写真の端に触れる）。
