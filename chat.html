@@ -351,6 +351,20 @@
 .choice.is-selected:hover { filter: brightness(0.98); }
 
 /* ===== 3-tier pricing cards ===== */
+/* 購入画面：その人専用の完全版の目次 */
+.toc-card { margin: 10px 0 14px; padding: 14px 14px 12px; border-radius: 16px; background: #fff; border: 1.5px solid var(--accent); box-shadow: 0 6px 18px rgba(249,115,115,.12); }
+.toc-eyebrow { font-size: 11px; font-weight: 700; color: var(--accent); letter-spacing: .04em; }
+.toc-title { font-size: 15px; font-weight: 800; line-height: 1.5; margin: 4px 0 10px; }
+.toc-sub { font-size: 12px; font-weight: 800; margin: 10px 0 6px; }
+.toc-list { list-style: none; margin: 0; padding: 0; }
+.toc-list li { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; padding: 6px 0; border-top: 1px dashed rgba(0,0,0,.08); }
+.toc-list li:first-child { border-top: none; }
+.toc-num { flex: 0 0 auto; min-width: 34px; font-weight: 800; color: #555; }
+.toc-lock { margin-left: auto; flex: 0 0 auto; font-size: 11px; color: #999; }
+.toc-tag { margin-left: auto; flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; background: rgba(249,115,115,.12); color: var(--accent); white-space: nowrap; }
+.toc-blur { filter: blur(4px); user-select: none; }
+.toc-foot { font-size: 11px; color: #666; margin-top: 8px; line-height: 1.5; }
+
 .tier-wrap {
   display: flex;
   flex-direction: column;
@@ -2261,6 +2275,65 @@ function scrollToReportStart(bubble) {
   requestAnimationFrame(() => row.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
 
+/* 購入画面に出す、その人専用の完全版の目次（相談内容と設計図から作る。中身は有料レポートの章立てと同じ） */
+function buildPaywallToc(token) {
+  let sj = null;
+  try { sj = JSON.parse(localStorage.getItem(`koi_summaryJson_${token}`) || "null"); } catch (e) { sj = null; }
+  const p = profile || {};
+  const known = (v) => v && !/わから|不明/.test(v);
+  const worry = String(p.worry || "");
+  let trigger = "心がぐらつくスイッチの正体";
+  if (/既読|未読|返信|返事|LINE|ライン|連絡/.test(worry)) trigger = "連絡が来ない時に心がぐらつくわけ";
+  else if (/元カレ|元カノ|元彼|元恋人|復縁|別れ/.test(worry + String(p.relation || ""))) trigger = "別れた後も心が揺れるわけ";
+  else if (/冷め|距離|そっけな|態度/.test(worry)) trigger = "距離を感じた時に心がぐらつくわけ";
+  const pair = (known(p.selfMBTI) && known(p.targetMBTI)) ? `${p.selfMBTI}のお主×${p.targetMBTI}のあの人`
+    : (known(p.selfLove) && known(p.targetLove)) ? `${p.selfLove}のお主×${p.targetLove}のあの人` : "お主とあの人、二人の構図";
+  const partner = known(p.targetLove) ? `あの人（${p.targetLove}）の本当の気持ち` : "あの人の本当の気持ちの見立て";
+  const traits = (sj && Array.isArray(sj.fortune_traits) ? sj.fortune_traits.slice(2, 5).map(t => t && t.title).filter(Boolean) : []);
+  while (traits.length < 3) traits.push(traits.length === 0 ? "次が決まらないと不安が増える" : "完全版で明かすクセ");
+  const rows = [
+    ["0章", "お主の恋の5つのクセ（残り3つを公開）", ""],
+    ["1", "あの人への気持ちを言葉にする", ""],
+    ["2", trigger, ""],
+    ["3", pair, ""],
+    ["4", partner, ""],
+    ["5", "お主専用の自分ルール", ""],
+    ["6", "これからの進め方 3案", ""],
+    ["7", "あの人の心理スイッチ", "¥980〜"],
+    ["8", "うまくいかない時の回避策", "¥1,980"],
+    ["付録", "そのまま送れるLINE 3本／10本", "¥980〜"],
+  ];
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const card = el("div", "toc-card");
+  card.id = "paywall-toc";
+  const name = String(p.name || "").trim();
+  card.appendChild(el("div", "toc-eyebrow", name ? `${name}さん専用の完全版` : "お主専用の完全版"));
+  if (sj && sj.title) card.appendChild(el("div", "toc-title", String(sj.title)));
+  card.appendChild(el("div", "toc-sub", "まだ見せておらん残り3つのクセ"));
+  const tl = el("ul", "toc-list");
+  traits.forEach((t, i) => {
+    const li = el("li");
+    li.appendChild(el("span", "toc-num", `${i + 3}.`));
+    li.appendChild(el("span", i === 0 ? "" : "toc-blur", t));
+    li.appendChild(el("span", "toc-lock", "🔒"));
+    tl.appendChild(li);
+  });
+  card.appendChild(tl);
+  card.appendChild(el("div", "toc-sub", "完全版の目次（約1万字）"));
+  const rl = el("ul", "toc-list");
+  rows.forEach(([n, t, tag]) => {
+    const li = el("li");
+    li.appendChild(el("span", "toc-num", n));
+    li.appendChild(el("span", "", t));
+    li.appendChild(tag ? el("span", "toc-tag", tag) : el("span", "toc-lock", "🔒"));
+    rl.appendChild(li);
+  });
+  card.appendChild(rl);
+  card.appendChild(el("div", "toc-foot", "お主の相談内容と二人のタイプから、わしが書き下ろす。どこまで読みたいかで、下から選ぶがよい。"));
+  track('paywall_toc_shown', { has_summary: !!sj });
+  return card;
+}
+
 function showPaywallButtons(token) {
   choicesWrap.innerHTML = "";
   choicesWrap.classList.add("is-hidden");
@@ -2281,6 +2354,9 @@ function showPaywallButtons(token) {
   warn.textContent = "※この端末・このブラウザのまま決済完了まで進むのじゃ";
   block.appendChild(warn);
 
+  // その人専用の完全版の目次（失敗しても購入カードは必ず出す）
+  try { block.appendChild(buildPaywallToc(token)); } catch (e) { console.warn("toc failed:", e); }
+
   // 3-tier cards
   const tierData = [
     {
@@ -2294,7 +2370,7 @@ function showPaywallButtons(token) {
         "リスクシナリオ＆回避策",
       ],
       mutedFeatures: [],
-      recommended: false,
+      recommended: true,
     },
     {
       tier: "980", name: "攻略レポート", price: "980",
@@ -2307,7 +2383,7 @@ function showPaywallButtons(token) {
         "連絡タイミングガイド",
       ],
       mutedFeatures: [],
-      recommended: true,
+      recommended: false,
     },
     {
       tier: "480", name: "診断レポート", price: "480",
