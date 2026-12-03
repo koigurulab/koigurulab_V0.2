@@ -762,8 +762,8 @@
         (pm.landmines || []).forEach(s => { html += '<li>' + escHtml(s) + '</li>'; });
         html += '</ul></div></div>';
         if (pm.heart_moves && pm.heart_moves.length) {
-          html += '<div class="branch-block" style="margin-top:10px;"><div class="branch-block-title">💓 心が動く瞬間</div><ul class="ng-list" style="list-style:disc;padding-left:18px;">';
-          pm.heart_moves.forEach(s => { html += '<li style="border:none;padding:2px 0;">' + escHtml(s) + '</li>'; });
+          html += '<div class="branch-block" style="margin-top:10px;"><div class="branch-block-title">💓 心が動く瞬間</div><ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.7;">';
+          pm.heart_moves.forEach(s => { html += '<li>' + escHtml(s) + '</li>'; });
           html += '</ul></div>';
         }
         if (pm.when_down) {
