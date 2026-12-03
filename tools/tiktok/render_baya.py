@@ -12,7 +12,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from baya_posts import BAYA_WEEK1, CAPTION  # noqa: E402
+from baya_posts import BAYA_WEEK1, BAYA_WEEK2, CAPTION  # noqa: E402
 
 W, H = 1080, 1920
 BOX = (109, 454, 1080 - 109, 454 + 296)
@@ -53,7 +53,7 @@ def slide(bg, text):
 def main():
     bg_dir, out = sys.argv[1], sys.argv[2]
     only = set(sys.argv[3:])
-    for p in BAYA_WEEK1:
+    for p in BAYA_WEEK1 + BAYA_WEEK2:
         if only and p["key"] not in only:
             continue
         od = os.path.join(out, p["key"])

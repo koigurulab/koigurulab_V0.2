@@ -82,3 +82,12 @@ python3 tools/tiktok/make_ig.py "<投稿用>/N週目" "<投稿用>/N週目_Insta
 - Browser 1（恋愛仙人）の Claude in Chrome は `find` が使えない（OAuthのエラー）。ファイル入力は JS で aria-label を付け、`read_page filter=all` で ref を探す（TikTokは ref_86〜87、Instagramはダイアログの ref_35 を ref_id 指定で読むと ref_42）。
 - Instagramのキャプション入力後に Escape を押すと「投稿を破棄しますか？」が出る。押さない（出たら「キャンセル」）。日付は右矢印で翌月、時刻は `[aria-label=Hours]` と `[aria-label=Minutes]` を JS で focus してから入力（24時間表記）。
 - 画面の高さが 720 の時の座標：TikTok の日付欄 (387,498)、時刻欄 (583,498)、カレンダー最終行 y=445、投稿予約ボタンは JS で scrollIntoView してから (380,670)。
+
+## 11. 2週目（12/5〜12/11）
+- 書き出しは共通スクリプト `render_set.py <モジュール:リスト名> <背景画像フォルダ> <出力フォルダ>`（01〜08.jpg と投稿文.txt。投稿文.txt の1行目は TikTok のタイトル欄、2行目が説明）。
+  - MBTI 20:00：`week2_posts:WEEK2`（INFJ・ENFPクリスマス・ESFP・ISFP・ESFJクリスマス・ENTP・ISFJ冷める瞬間）
+  - 2本目：`week2_slot2_posts:WEEK2_SLOT2`（各 dict の `slot` が予約日時。昼12:30と夜22:30を交互に置き、時間帯を比べる）
+  - 占いばあや：`render_baya.py <背景> <出力> baya_w2_1 baya_w2_2 baya_w2_3`（12/6・12/8・12/10 の21:00）
+- 書き出し後の確認：`render_tiktok.layout` で各行が折り返していないか、“ ” が入っていないかを機械的に見てから、一覧画像を目で見る。表紙は1行9文字前後までにする（それ以上は写真の端に触れる）。
+- 背景 0fee03… は右下に他人のSNSのすかしが入っているので使わない。
+- Macへの保存は zip を `投稿用/_受け渡し/` に置いて解凍する。Python の zipfile で解凍すると日本語名が化けるので、名前を cp437→utf-8 に戻す（またはzip作成時にUTF-8フラグを付ける）。
