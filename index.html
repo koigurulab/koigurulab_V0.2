@@ -477,7 +477,7 @@
       .plan-grid { grid-template-columns: 1fr; gap: 12px; }
       /* 1列表示では購入画面と同じ順（¥1,980 → ¥980 → ¥480） */
       .plan-1980 { order: 1; }
-      .plan-card.featured { order: 2; }
+      .plan-980 { order: 2; }
       .plan-480 { order: 3; }
     }
 
@@ -885,9 +885,8 @@
         </ul>
       </div>
 
-      <!-- ¥980 おすすめ -->
-      <div class="plan-card featured">
-        <div class="plan-rec-badge">迷ったらコレ</div>
+      <!-- ¥980 -->
+      <div class="plan-card plan-980">
         <div class="plan-name">攻略レポート</div>
         <div class="plan-price">¥980<small> /買い切り</small></div>
         <div class="plan-desc">具体的に動きたい人に</div>
@@ -900,8 +899,9 @@
         </ul>
       </div>
 
-      <!-- ¥1980 -->
-      <div class="plan-card plan-1980">
+      <!-- ¥1980 おすすめ -->
+      <div class="plan-card plan-1980 featured">
+        <div class="plan-rec-badge">迷ったらコレ</div>
         <div class="plan-name">個別戦略書</div>
         <div class="plan-price">¥1,980<small> /買い切り</small></div>
         <div class="plan-desc">本気で攻略したい人に</div>
