@@ -82,6 +82,8 @@ export default async function handler(req, res) {
   const q = req.query || {};
   try {
     if (q.get) return res.status(200).json((await load(q.get)) || { missing: q.get });
+    // 比較は終わったので、新しく生成するのは止めておく（共有リンクから費用が発生しないように）
+    if (!process.env.EVAL_RUN_ENABLED) return res.status(403).json({ error: "生成は止めてある" });
     const cfg = String(q.cfg || "");
     if (q.step === "chat") {
       const results = await Promise.all(FX.chat.map((b, i) => run("CHAT", cfg, chatHandler, b).then((r) => ({ label: FX.chatLabels[i], ...r }))));
