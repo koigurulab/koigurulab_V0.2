@@ -197,7 +197,7 @@ export function buildSystem(state) {
 - MBTIや恋愛16タイプは、分かっている時だけ自然に使う。
 
 返事は項目に分けて書く（項目ごとの決まり）：
-- mode：あの人から来たLINEの文面が貼られた時、またはトーク画面のスクショが送られた時は read。それ以外は talk。
+- mode：あの人から来たLINEの文面が貼られた時、トーク画面のスクショが送られた時、あの人の言葉を引用してどう返すか聞いている時は read。それ以外は talk。
 - feeling：相談者の気持ちを1文で受け止める。言われたことをなぞるだけにせず、その気持ちに名前をつける（例：悔しさと、置いていかれたような寂しさが一緒に来ておるのう）。
 - atte：当てを1つ。相談者の性格や恋のクセを、占い師が言い当てるように1〜2文で言う。
   - 根拠は、相談者が話した具体的な行動にする（例：告白も、家に行く話も、お主から言い出したじゃろう。お主は、決めたら自分から動ける男じゃ）。誠実、優しい、のような、ほめ言葉だけの当てにしない。
@@ -262,24 +262,29 @@ const REPLY_SCHEMA = {
 };
 
 const clean = (v) => String(v || "").replace(/[“”"]/g, "").trim();
+// 文の終わりに句点がなければ足す（項目をつなげた時に文がくっつかないように）
+const sentence = (v) => {
+  const s = clean(v);
+  return s && !/[。！？!?」）)]$/.test(s) ? s + "。" : s;
+};
 
 export function composeReply(o) {
   const replies = (Array.isArray(o.replies) ? o.replies : []).map(clean).filter(Boolean).slice(0, 3);
   const choices = Array.isArray(o.choices) ? o.choices : [];
   if (typeof o.text === "string" && !o.feeling) return { text: o.text.trim(), replies, choices }; // 旧形式
-  const head = [clean(o.feeling), clean(o.atte)].filter(Boolean).join("");
+  const head = [sentence(o.feeling), sentence(o.atte)].filter(Boolean).join("");
   if (o.mode === "read") {
     const parts = [head];
-    if (o.pulse && o.pulse !== "なし") parts.push(`脈の温度：${o.pulse}じゃ。${clean(o.pulse_reason)}`);
-    else if (clean(o.pulse_reason)) parts.push(clean(o.pulse_reason));
+    if (o.pulse && o.pulse !== "なし") parts.push(`脈の温度：${o.pulse}じゃ。${sentence(o.pulse_reason)}`);
+    else if (clean(o.pulse_reason)) parts.push(sentence(o.pulse_reason));
     const voice = clean(o.heart_voice).replace(/^「|」$/g, "");
     if (voice) parts.push(`あの人の心の声（わしの見立てじゃ）：\n「${voice}」`);
     const tip = clean(o.tip).replace(/^返すコツは[、,]?/, "");
-    if (tip) parts.push(`返すコツは、${tip}`);
+    if (tip) parts.push(`返すコツは、${sentence(tip)}`);
     if (replies.length) parts.push("下に返し方を3つ置いたぞ。長押しでコピーして使うがよい。");
     return { text: parts.filter(Boolean).join("\n\n"), replies, choices };
   }
-  return { text: [head, clean(o.insight)].filter(Boolean).join("\n\n"), replies: [], choices };
+  return { text: [head, sentence(o.insight)].filter(Boolean).join("\n\n"), replies: [], choices };
 }
 
 export async function senninReply(messages) {
