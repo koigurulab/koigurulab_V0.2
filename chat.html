@@ -280,6 +280,51 @@
       color: #111827;
       border-bottom-left-radius: 4px;
     }
+    /* LINE風：仙人のアイコン＋名前＋しっぽ付き吹き出し */
+    .row.assistant { align-items: flex-start; gap: 8px; }
+    .row.assistant .avatar {
+      width: 38px; height: 38px; flex: 0 0 38px;
+      border-radius: 50%; object-fit: cover;
+      border: 1px solid #fde2e4; background: #d6eaf8;
+    }
+    .row.assistant .msg-col { display: flex; flex-direction: column; min-width: 0; max-width: calc(100% - 46px); }
+    .row.assistant .msg-name { font-size: 11px; font-weight: 700; color: var(--muted); margin: 1px 0 3px 4px; }
+    .row.assistant .msg-col .bubble {
+      position: relative;
+      max-width: 100%;
+      border-top-left-radius: 4px;
+      border-bottom-left-radius: 12px;
+    }
+    .row.assistant .msg-col .bubble::before {
+      content: ""; position: absolute; left: -7px; top: 10px;
+      border-style: solid; border-width: 6px 8px 6px 0;
+      border-color: transparent #ffffff transparent transparent;
+    }
+    /* 無料レポートの目次（完全版レポートと同じ見た目） */
+    .bubble .rep-toc {
+      display: block;
+      white-space: normal;
+      background: #fff7f8;
+      border: 1px solid #ffe4e6;
+      border-radius: 12px;
+      padding: 8px 10px;
+      margin: 4px 0 6px;
+    }
+    .bubble .rep-toc-title { font-weight: 800; font-size: 12px; color: #9f1239; margin-bottom: 4px; }
+    .bubble .rep-toc button {
+      display: inline-block;
+      margin: 3px 4px 3px 0;
+      padding: 4px 10px;
+      border: 0;
+      border-radius: 999px;
+      background: #fff1f2;
+      color: #9f1239;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .bubble .rep-toc button.rep-toc-more { background: var(--accent); color: #fff; }
     .row.user { justify-content: flex-end; }
     .row.user .bubble {
       background: #f97373;
@@ -770,26 +815,49 @@ function showReplyOptions(reply) {
 
 // 無料レポートの見出し（【…】で始まる行）とタイトルを目立たせる。文字の中身は変えない
 function formatReportBubble(bubble) {
-  if (!bubble) return;
+  if (!bubble || bubble.dataset.formatted === "1") return;   // 目次を入れた後に二重で整形しない
   const esc = (t) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const lines = bubble.textContent.split("\n");
+  const uid = "fr" + Date.now().toString(36);
+  const heads = [];
   let html = "";
   let titleDone = false;
+  let tocAt = -1;                    // 目次を差し込む位置（タイトルの直後）
   lines.forEach((line, i) => {
     const t = line.trim();
     const last = i === lines.length - 1;
     const nl = last ? "" : "\n";   // 改行は残す（文字の中身を変えない）
-    if (/^【[^】]{1,24}】/.test(t)) {
-      html += `<span class="rep-h">${esc(line)}</span>` + nl;
+    const m = t.match(/^【([^】]{1,24})】(.*)$/);
+    if (m) {
+      if (tocAt < 0) tocAt = html.length;
+      const id = `${uid}-${heads.length}`;
+      heads.push({ id, label: (m[1] + (m[2] ? " " + m[2].trim() : "")).replace(/[（(][^）)]*[）)]/g, "").trim().slice(0, 14) });
+      html += `<span class="rep-h" id="${id}">${esc(line)}</span>` + nl;
       titleDone = true;             // 最初の見出しより後はタイトル扱いしない
     } else if (!titleDone && t && !t.startsWith("──")) {
       html += `<span class="rep-title">${esc(line)}</span>` + nl;
       titleDone = true;
+      tocAt = html.length;
     } else {
       html += esc(line) + nl;
     }
   });
+  // 見出しが3つ以上あれば目次を入れる（押すとその章へ飛ぶ）。最後に完全版の目次への案内
+  if (heads.length >= 3 && tocAt >= 0) {
+    const toc = '<span class="rep-toc"><span class="rep-toc-title">目次（押すとその章へ飛ぶぞ）</span>'
+      + heads.map((h, i) => `<button type="button" data-jump="${h.id}" data-i="${i}">${esc(h.label)}</button>`).join("")
+      + '<button type="button" class="rep-toc-more" data-jump="paywall-toc" data-i="more">🔒 完全版の目次を見る</button></span>';
+    html = html.slice(0, tocAt) + toc + html.slice(tocAt);
+  }
   bubble.innerHTML = html;
+  bubble.dataset.formatted = "1";
+  bubble.querySelectorAll(".rep-toc button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const el = document.getElementById(btn.dataset.jump);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      try { track("free_report_toc_click", { item: btn.dataset.i }); } catch (e) {}
+    });
+  });
 }
 function formatReportInChat() {
   const b = [...document.querySelectorAll("#chat .row.assistant .bubble")]
@@ -797,25 +865,39 @@ function formatReportInChat() {
   formatReportBubble(b);
 }
 
-function addAssistant(text){
+// 仙人の行（LINE風：アイコン＋名前＋吹き出し）を作る
+function makeAssistantRow(extraClass) {
   const row = document.createElement("div");
-  row.className = "row assistant";
+  row.className = "row assistant" + (extraClass ? " " + extraClass : "");
+  const av = document.createElement("img");
+  av.className = "avatar";
+  av.src = "./assets/senin_avatar.webp";
+  av.alt = "恋愛仙人";
+  const col = document.createElement("div");
+  col.className = "msg-col";
+  const name = document.createElement("div");
+  name.className = "msg-name";
+  name.textContent = "恋愛仙人";
   const b = document.createElement("div");
   b.className = "bubble";
+  col.appendChild(name);
+  col.appendChild(b);
+  row.appendChild(av);
+  row.appendChild(col);
+  return { row, b };
+}
+
+function addAssistant(text){
+  const { row, b } = makeAssistantRow();
   b.textContent = String(text ?? "");
-  row.appendChild(b);
   chat.appendChild(row);
   chat.scrollTop = chat.scrollHeight;
   if (!isRestoring) displayLog.push({ role: "assistant", text: String(text ?? "") });
 }
 
 function addAssistantStreamBubble(initialText=""){
-  const row = document.createElement("div");
-  row.className = "row assistant";
-  const b = document.createElement("div");
-  b.className = "bubble";
+  const { row, b } = makeAssistantRow();
   b.textContent = initialText;
-  row.appendChild(b);
   chat.appendChild(row);
   chat.scrollTop = chat.scrollHeight;
   return b;
@@ -841,14 +923,9 @@ let typingRowEl = null;
 function showTypingBubble(){
   if (typingRowEl) return;
 
-  const row = document.createElement("div");
-  row.className = "row assistant typing-row";
-
-  const b = document.createElement("div");
-  b.className = "bubble";
+  const { row, b } = makeAssistantRow("typing-row");
   b.innerHTML = `仙人が考え中じゃ… <span class="dots"><span>●</span><span>●</span><span>●</span></span>`;
 
-  row.appendChild(b);
   chat.appendChild(row);
   chat.scrollTop = chat.scrollHeight;
 
