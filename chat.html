@@ -679,6 +679,23 @@
       color: var(--muted);
       margin: 4px 0 10px;
     }
+    /* 購入画面の、目立たせないLINEの入口 */
+    .line-mini-link {
+      display: block;
+      width: 100%;
+      margin: 10px 0 0;
+      padding: 4px 0;
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 12px;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    /* 「今は購入しない」の後に出すLINEの案内 */
+    .line-decline-block {
+      margin: 6px 0 12px 50px;
+    }
   </style>
   <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-PMRW6LK7YG"></script>
@@ -2413,13 +2430,14 @@ function buildPaywallToc(token) {
   return card;
 }
 
-function showPaywallButtons(token) {
+function showPaywallButtons(token, opts = {}) {
   choicesWrap.innerHTML = "";
   choicesWrap.classList.add("is-hidden");
   enterReportLayout();
-  track('paywall_shown', { token_present: !!token });
-
-  addAssistant("…ふむ、今日はここまでにしておこうかのう。無料版はここまでじゃ。お主専用の『完全版レポート』を用意しておる。どれにするか選ぶがよい。");
+  if (!opts.reopen) {
+    track('paywall_shown', { token_present: !!token });
+    addAssistant("…ふむ、今日はここまでにしておこうかのう。無料版はここまでじゃ。お主専用の『完全版レポート』を用意しておる。どれにするか選ぶがよい。");
+  }
 
   // 購入カード一式はチャットの中に置く（無料レポートを読んだ後にスクロールして選べる）
   const block = document.createElement("div");
@@ -2545,21 +2563,68 @@ function showPaywallButtons(token) {
   note.appendChild(tokusho);
   block.appendChild(note);
 
-  // ── LINEで仙人に続きを相談する（Webの相談を合言葉で引き継ぐ）──
+  // ── LINEの入口（購入画面では目立たせない。買わない人は「今は購入しない」で大きく案内する）──
+  const lineMini = document.createElement("button");
+  lineMini.type = "button";
+  lineMini.className = "line-mini-link";
+  lineMini.textContent = "LINEでも仙人に相談できるぞ（無料・1日3回）";
+  lineMini.addEventListener("click", () => {
+    track("line_mini_click", {});
+    lineMini.replaceWith(buildLineHandoff("paywall", token));
+  });
+  block.appendChild(lineMini);
+
+  // 「購入しない」ボタン → 仙人がLINEの続きを案内する
+  const laterBtn = document.createElement("button");
+  laterBtn.className = "tier-later";
+  laterBtn.textContent = "今は購入しない";
+  laterBtn.addEventListener("click", () => {
+    track("paywall_decline", {});
+    block.remove();
+    addAssistant(
+      "了解じゃ。無理に買わんでよいぞ。\n" +
+      "今日の話の続きは、LINEでわしに相談できる。1日3回までは無料じゃ。\n" +
+      "あの人から来たLINEのスクショを送ってくれれば、脈の温度と、すぐ使える返し方も一緒に考えるぞ。"
+    );
+    const wrap = document.createElement("div");
+    wrap.className = "line-decline-block";
+    wrap.appendChild(buildLineHandoff("decline", token));
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "tier-later";
+    back.textContent = "やっぱり完全版を見る";
+    back.addEventListener("click", () => {
+      track("paywall_reopen", {});
+      wrap.remove();
+      showPaywallButtons(token, { reopen: true });
+    });
+    wrap.appendChild(back);
+    chat.appendChild(wrap);
+    chat.scrollTop = chat.scrollHeight;
+  });
+  block.appendChild(laterBtn);
+}
+
+// ── LINEで仙人に続きを相談する（Webの相談を合言葉で引き継ぐ）──
+// location：paywall（購入画面の小さなリンク）／decline（今は購入しない の後）
+function buildLineHandoff(location, token) {
   const LINE_ID = "@255gxttc";
+  const box = document.createElement("div");
+  box.className = "line-handoff";
+
   const lineBtn = document.createElement("button");
   lineBtn.type = "button";
   lineBtn.className = "line-follow-btn";
   lineBtn.textContent = "💬 LINEで仙人に続きを相談する（無料）";
-  block.appendChild(lineBtn);
+  box.appendChild(lineBtn);
 
   const lineNote = document.createElement("div");
   lineNote.className = "line-follow-note";
-  lineNote.textContent = "1日3回まで無料。この相談の要点を合言葉で引き継ぐぞ（引き継ぎのため7日間だけサーバーに保存）";
-  block.appendChild(lineNote);
+  lineNote.textContent = "今日の相談の要点を合言葉で引き継ぐから、説明し直さなくてよいぞ（引き継ぎのため7日間だけサーバーに保存）";
+  box.appendChild(lineNote);
 
   lineBtn.addEventListener("click", async () => {
-    track("line_handoff_click", {});
+    track("line_handoff_click", { location });
     lineBtn.disabled = true;
     lineBtn.textContent = "合言葉を作っておる…";
     let code = "";
@@ -2590,25 +2655,16 @@ function showPaywallButtons(token) {
       link.href = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_ID)}/?${encodeURIComponent("合言葉 " + code)}`;
       link.textContent = "LINEを開いて合言葉を送る";
       lineNote.textContent = `合言葉：${code}　LINEで仙人に送ると、この相談の続きから話せるぞ（7日間有効）`;
-      track("line_handoff_code", {});
+      track("line_handoff_code", { location });
     } else {
       link.href = `https://line.me/R/ti/p/${LINE_ID}`;
       link.textContent = "LINEで仙人を友だちに追加する";
       lineNote.textContent = "合言葉は作れんかったが、LINEで悩みをそのまま送ってくれれば相談できるぞ";
     }
-    link.addEventListener("click", () => track("line_open", { with_code: !!code }));
+    link.addEventListener("click", () => track("line_open", { with_code: !!code, location }));
     lineBtn.replaceWith(link);
   });
-
-  // 「購入しない」ボタン
-  const laterBtn = document.createElement("button");
-  laterBtn.className = "tier-later";
-  laterBtn.textContent = "今は購入しない";
-  laterBtn.addEventListener("click", () => {
-    block.remove();
-    addAssistant("了解じゃ。必要になったらまた来るがよいぞ。");
-  });
-  block.appendChild(laterBtn);
+  return box;
 }
 
 
