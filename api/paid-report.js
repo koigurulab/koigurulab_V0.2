@@ -1,3 +1,4 @@
+import { modelFor, chatParams, openaiChat } from "./_openai.js";
 // /api/paid-report.js
 export default async function handler(req, res) {
   try {
@@ -181,22 +182,16 @@ ${NO_APPENDIX}
 
     const fullSystemPrompt = SYSTEM_PROMPT + tierAddendum;
 
-    const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4.1", // 品質優先（コスト抑えるなら gpt-4.1-mini に落としてOK）
-        temperature: 0.7,
-        stream: true,
-        messages: [
-          { role: "system", content: fullSystemPrompt },
-          { role: "user", content: JSON.stringify(summaryJson, null, 2) },
-        ],
-      }),
-    });
+    const M = modelFor("PAID_REPORT");
+    const openaiRes = await openaiChat({
+      model: M.model,
+      ...chatParams(M, { temperature: 0.7 }),
+      stream: true,
+      messages: [
+        { role: "system", content: fullSystemPrompt },
+        { role: "user", content: JSON.stringify(summaryJson, null, 2) },
+      ],
+    }, { apiKey });
 
     if (!openaiRes.ok || !openaiRes.body) {
       const text = await openaiRes.text();

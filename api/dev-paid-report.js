@@ -245,8 +245,9 @@ export default async function handler(req) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0.8,
+        // 開発用。gpt-4o-mini は2027/1/14にAPIで提供終了するため gpt-6-luna に（推論なし、temperature は渡せない）
+        model: (process.env.DEV_REPORT_MODEL || "gpt-6-luna").trim(),
+        reasoning_effort: "none",
         stream: true,
         messages: [
           { role: "system", content: SYSTEM_PROMPT },

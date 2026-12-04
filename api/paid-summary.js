@@ -1,3 +1,4 @@
+import { modelFor, chatParams, openaiChat } from "./_openai.js";
 // /api/paid-summary.js
 export default async function handler(req, res) {
   try {
@@ -137,15 +138,10 @@ export default async function handler(req, res) {
       },
     };
 
-    const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        temperature: 0.4,
+    const M = modelFor("SUMMARY");
+    const openaiRes = await openaiChat({
+        model: M.model,
+        ...chatParams(M, { temperature: 0.4 }),
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           {
@@ -163,8 +159,7 @@ export default async function handler(req, res) {
             schema: SUMMARY_SCHEMA,
           },
         },
-      }),
-    });
+    }, { apiKey });
 
     if (!openaiRes.ok) {
       const text = await openaiRes.text();
