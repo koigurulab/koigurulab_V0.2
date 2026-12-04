@@ -258,7 +258,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### LINEの仙人（段階1：無料、2026/12〜）
 - 方針：サブスクはLINEで。まず無料（1日3回）で出して継続率を見て、続けて使われれば月額980円（Stripe）をつける。LINEのメンバーシップは手数料（App内課金35%）が高いので使わない
 - api/line-webhook.js：LINE公式 @255gxttc のWebhook。返信は Reply API だけ（LINEの通数に数えない）。1日3回まで、超えたら月額の先行登録（postback waitlist）を案内。強い落ち込みの言葉には回数に関係なく #いのちSOS（0120-061-338）とまもろうよこころを案内
-- 返事の型（2026/12/4〜）：共感1文 → 当て1〜2文（1返信に1つ、同じ当ては繰り返さない）→ 見立てか次の一手 → 押せるボタン2〜3択（quickReply）。返事はJSON（text / replies / choices）で受け取る
+- 返事の型（2026/12/4〜）：共感1文 → 当て1〜2文（1返信に1つ、同じ当ては繰り返さない）→ 見立てか次の一手 → 押せるボタン2〜3択（quickReply）。返事は項目ごとのJSON（mode / feeling / atte / insight / pulse / pulse_reason / heart_voice / tip / replies / choices、strict schema）で受け取り、文章は composeReply で組み立てる（書き出しと順番を固定するため。gpt-4.1-mini は長い指示の中の書式を守りきれなかった）
 - 読み解き（2026/12/4〜、無料の1日3回の中で使える）：あの人とのトーク画面のスクショ、または貼った文面 → 脈の温度・あの人の心の声・返すコツ ＋ 返信案3つ（1つずつ別の吹き出し、長押しでコピー）。画像は保存しない。「あの人のLINEを読み解く」ボタンは送り方の案内だけで回数に数えない
 - LINE_UNLIMITED_HASHES：回数の上限をかけない人（スプシ token 列の8文字、カンマ区切り）。オーナーの調整・テスト用
 - 記憶：Upstash Redis（koigurulab-redis-shared、東京、無料。占いばあやと共用。ばあやのキーは paid: free: share: rl: ip: sess: ua:、仙人は koi:）の koi:line:u:{userId}（プロフィール、Webのまとめ、LINEのまとめ、直近10発言、1日の回数）。16発言を超えたら古い分を要約。180日で消える。無料のUpstashは使われない期間が続くと休止される（旧DBは2026/11に休止）
