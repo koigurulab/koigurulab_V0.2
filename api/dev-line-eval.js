@@ -11,7 +11,7 @@ export default async function handler(req, res) {
       ...history,
       { role: "system", content: turnNote({ read, firstOfDay }) },
       { role: "user", content: user },
-    ], { read });
+    ], { read, model: req.body?.model });
     return res.status(200).json(out);
   } catch (e) {
     return res.status(500).json({ error: String(e).slice(0, 300) });
