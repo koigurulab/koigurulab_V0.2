@@ -21,14 +21,15 @@ const HISTORY_MAX = 16;             // これを超えたら古い分を要約�
 const STATE_TTL = 60 * 60 * 24 * 180; // 180日使われなければ消す
 // モデルは環境変数で差し替えられる（gpt-4.1 / gpt-4.1-mini は2027/1/14にAPIで提供終了）
 //   LINE_REPLY_MODEL / LINE_REPLY_EFFORT     … 仙人の返事（既定 gpt-6-luna / low）
-//   LINE_READ_MODEL / LINE_READ_EFFORT       … 読み解き（スクショ・貼り付け）。未設定なら返事と同じ
+//   LINE_READ_MODEL / LINE_READ_EFFORT       … 読み解き（スクショ・貼り付け）（既定 gpt-6.1-terra / low）
 //   LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT … 古い発言の要約（既定 gpt-6-luna / none）
 //   推論レベル：none / low / medium / high / xhigh / max（推論モデルのみ。モデルにより使える値が違う）
 const envv = (k, d) => (process.env[k] || "").trim() || d;
 const REPLY_MODEL = envv("LINE_REPLY_MODEL", "gpt-6-luna");
 const REPLY_EFFORT = envv("LINE_REPLY_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(REPLY_MODEL) ? "low" : "");
-const READ_MODEL = envv("LINE_READ_MODEL", REPLY_MODEL);
-const READ_EFFORT = envv("LINE_READ_EFFORT", READ_MODEL === REPLY_MODEL ? REPLY_EFFORT : /^(gpt-5|gpt-6|o\d)/.test(READ_MODEL) ? "low" : "");
+// 読み解きだけ上のモデル：2026/12/4の比較で、luna はスクショの文脈（もう返信済みか等）を読み落とした
+const READ_MODEL = envv("LINE_READ_MODEL", "gpt-6.1-terra");
+const READ_EFFORT = envv("LINE_READ_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(READ_MODEL) ? "low" : "");
 const SUMMARY_MODEL = envv("LINE_SUMMARY_MODEL", "gpt-6-luna");
 const SUMMARY_EFFORT = envv("LINE_SUMMARY_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(SUMMARY_MODEL) ? "none" : "");
 
@@ -207,7 +208,7 @@ const READ_ASK_REPLY =
   "脈の温度と、あの人の心の声、それにすぐ使える返し方を3つ考えるからのう。\n\n" +
   "※画像は読み解きに使うだけで、保存はせんぞ。";
 
-export const READ_IMAGE_PROMPT = "（あの人とのトーク画面のスクショを送る。読み解いてくれ）";
+const READ_IMAGE_PROMPT = "（あの人とのトーク画面のスクショを送る。読み解いてくれ）";
 
 const CRISIS_REPLY =
   "話してくれて、ありがとう。そこまでしんどい気持ちを、ひとりで抱えておったんじゃな。\n\n" +
