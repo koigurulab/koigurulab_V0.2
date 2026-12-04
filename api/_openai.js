@@ -9,12 +9,16 @@
 //   推論レベル：none / low / medium / high / xhigh / max（gpt-5 / gpt-6 / o系のみ。モデルにより使える値が違う）
 import { AsyncLocalStorage } from "node:async_hooks";
 
+// 既定（2026/12/5 に gpt-4.1 系と同じ相談で比べて決定）
+//   チャット・設計図・付録：gpt-6-luna（速くて安い。質は 4.1 系と同等以上）
+//   無料レポート：gpt-6.1-terra / none（購入につながる文章なので質を優先。1本約3円、60秒前後）
+//   有料レポート：gpt-6-luna / medium（terra は1万字超で5分近くかかり、関数の上限300秒を超えるため。medium は文字数を守る）
 export const MODEL_DEFAULTS = {
   CHAT: { model: "gpt-6-luna", effort: "low" },
   SUMMARY: { model: "gpt-6-luna", effort: "low" },
   FREE_REPORT: { model: "gpt-6.1-terra", effort: "none" },
-  PAID_REPORT: { model: "gpt-6.1-terra", effort: "none" },
-  PAID_TOOLS: { model: "gpt-6.1-terra", effort: "none" },
+  PAID_REPORT: { model: "gpt-6-luna", effort: "medium" },
+  PAID_TOOLS: { model: "gpt-6-luna", effort: "low" },
 };
 
 const REASONING_RE = /^(gpt-5|gpt-6|o\d)/;

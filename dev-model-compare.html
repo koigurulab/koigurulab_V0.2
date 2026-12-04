@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>モデル比較（一時ページ）</title>
+<style>
+  :root{ --accent:#f97373; --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --bg:#fff7f5; --new:#059669; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif; color:var(--ink); background:var(--bg); line-height:1.75; }
+  header{ padding:20px 16px 8px; max-width:960px; margin:0 auto; }
+  h1{ font-size:20px; margin:0 0 6px; }
+  .lead{ font-size:13px; color:var(--muted); margin:0; }
+  main{ max-width:960px; margin:0 auto; padding:8px 12px 60px; }
+  section{ background:#fff; border:1px solid var(--line); border-radius:14px; margin:14px 0; overflow:hidden; }
+  section h2{ font-size:16px; margin:0; padding:14px 16px 4px; }
+  .why{ font-size:12px; color:var(--muted); padding:0 16px 8px; margin:0; }
+  .tabs{ display:flex; gap:6px; padding:0 16px 10px; }
+  .tabs button{ flex:1; border:1px solid var(--line); background:#f9fafb; border-radius:999px; padding:8px 6px; font-size:13px; cursor:pointer; color:var(--ink); }
+  .tabs button.on{ background:var(--ink); color:#fff; border-color:var(--ink); }
+  .tabs button.on.new{ background:var(--new); border-color:var(--new); }
+  .meta{ font-size:12px; color:var(--muted); padding:0 16px 8px; }
+  .meta b{ color:var(--ink); }
+  .body{ padding:12px 16px 18px; border-top:1px solid var(--line); white-space:pre-wrap; font-size:14px; max-height:75vh; overflow:auto; }
+  .turn{ margin:0 0 18px; }
+  .turn h3{ font-size:13px; color:var(--accent); margin:0 0 4px; }
+  dl{ margin:0 0 10px; } dt{ font-weight:700; font-size:13px; margin-top:8px; } dd{ margin:2px 0 0 0; }
+  ol{ margin:4px 0 8px; padding-left:20px; }
+  .err{ color:#b91c1c; }
+</style>
+</head>
+<body>
+<header>
+  <h1>今のモデルと新しいモデルの比較</h1>
+  <p class="lead">架空の相談（職場の先輩に3回目のご飯を断られた、ゆうと・ENFP・忠犬ハチ公 × ISTJ・ボス猫）を、同じ指示で両方に書かせたものじゃ。各項目の「今」と「新」を切り替えて読んでくれ。このページはプレビューだけで、本番には出さない。</p>
+</header>
+<main id="main"></main>
+<script>
+const SECTIONS = [
+  { title: "チャット（6往復の1回目・4回目・6回目）", why: "購入前の体験の中心。1回目は性格当て、4回目は二人の構図、6回目は締め。",
+    old: { key: "chat:gpt-4.1-mini:", label: "今：gpt-4.1-mini" }, nw: { key: "chat:gpt-6-luna:low", label: "新：gpt-6-luna" }, kind: "chat" },
+  { title: "無料レポート", why: "これを読んで買うかが決まる。一番大事。",
+    old: { key: "free:gpt-4.1::gpt-4.1-mini:", label: "今：gpt-4.1" }, nw: { key: "free:gpt-6.1-terra:none:gpt-6-luna:low", label: "新：gpt-6.1-terra" }, kind: "text" },
+  { title: "有料レポート（仙人の秘伝書 ¥3,980）", why: "全部の章（あの人の本音まで）が入る版。",
+    old: { key: "paid:3980:gpt-4.1::gpt-4.1-mini:", label: "今：gpt-4.1" }, nw: { key: "paid:3980:gpt-6-luna:medium:gpt-6-luna:low", label: "新：gpt-6-luna" }, kind: "text" },
+  { title: "付録カード（¥3,980）", why: "LINE文例・判定表・7日間プラン・未来シナリオ・取扱説明書・相性マップ。",
+    old: { key: "tools:3980:gpt-4.1-mini::gpt-4.1-mini:", label: "今：gpt-4.1-mini" }, nw: { key: "tools:3980:gpt-6-luna:low:gpt-6-luna:low", label: "新：gpt-6-luna" }, kind: "json" },
+  { title: "設計図（レポートの元になる中身。読者には見えない）", why: "無料・有料レポートはこれを元に書く。タイプ（ENFP・忠犬ハチ公など）が入っているかが大事。",
+    old: { key: "summary:gpt-4.1-mini:", label: "今：gpt-4.1-mini" }, nw: { key: "summary:gpt-6-luna:low", label: "新：gpt-6-luna" }, kind: "json" },
+];
+const LABELS = { title:"タイトル", opening_current_position:"はじめに", fortune_traits:"5つのクセ", trait_body:"本文", evidence:"根拠", line_templates:"LINE文例", situation:"場面", message:"文面", timing:"タイミング", avoid:"NGな使い方", ng_checklist:"NG行動", timing_guide:"連絡タイミング", next_action:"今週やること", pursuit_judgment:"判定表", go_signals:"進めてよいサイン", stop_signals:"止まるサイン", branch_scenario:"分岐シナリオ", if_reply:"返事が来たら", if_no_reply:"返事がなければ", week_plan:"7日間プラン", future_scenarios:"未来シナリオ", partner_manual:"あの人の取扱説明書", compat_map:"相性マップ", overall:"総まとめ" };
+const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c]));
+function renderJson(v) {
+  if (Array.isArray(v)) return "<ol>" + v.map((x) => "<li>" + renderJson(x) + "</li>").join("") + "</ol>";
+  if (v && typeof v === "object") return "<dl>" + Object.entries(v).map(([k, x]) => `<dt>${esc(LABELS[k] || k)}</dt><dd>${renderJson(x)}</dd>`).join("") + "</dl>";
+  return esc(v);
+}
+function renderBody(kind, d) {
+  if (!d || d.missing) return '<span class="err">まだ用意できておらん</span>';
+  if (kind === "chat") return d.results.map((r) => `<div class="turn"><h3>${esc(r.label)}</h3>${esc(r.out?.content || r.error || "")}</div>`).join("");
+  if (kind === "json") return typeof d.out === "object" ? renderJson(d.out) : esc(d.out);
+  return esc(d.out);
+}
+function metaOf(kind, d) {
+  if (!d || d.missing) return "";
+  if (kind === "chat") {
+    const ms = d.results.map((r) => (r.ms / 1000).toFixed(1) + "秒").join("・");
+    const yen = d.results.reduce((a, r) => a + (r.yen || 0), 0);
+    return `時間 <b>${ms}</b>　費用 <b>3回で約${yen.toFixed(2)}円</b>`;
+  }
+  return `時間 <b>${(d.ms / 1000).toFixed(0)}秒</b>　文字数 <b>${d.chars.toLocaleString()}字</b>　費用 <b>約${d.yen}円</b>`;
+}
+async function load(key) { const r = await fetch("/api/dev-model-eval?get=" + encodeURIComponent(key)); return r.json(); }
+(async () => {
+  const main = document.getElementById("main");
+  for (const s of SECTIONS) {
+    const el = document.createElement("section");
+    el.innerHTML = `<h2>${esc(s.title)}</h2><p class="why">${esc(s.why)}</p><div class="tabs"><button data-v="nw" class="on new">${esc(s.nw.label)}</button><button data-v="old">${esc(s.old.label)}</button></div><div class="meta"></div><div class="body">読み込み中…</div>`;
+    main.appendChild(el);
+    const [o, n] = await Promise.all([load(s.old.key), load(s.nw.key)]).catch(() => [null, null]);
+    const show = (v) => {
+      const d = v === "nw" ? n : o;
+      el.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.v === v); });
+      el.querySelector(".meta").innerHTML = metaOf(s.kind, d);
+      el.querySelector(".body").innerHTML = renderBody(s.kind, d);
+      el.querySelector(".body").scrollTop = 0;
+    };
+    el.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.v)));
+    show("nw");
+  }
+})();
+</script>
+</body>
+</html>

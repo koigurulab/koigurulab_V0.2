@@ -85,6 +85,7 @@ export default async function handler(req, res) {
     const cfg = String(q.cfg || "");
     if (q.step === "chat") {
       const results = await Promise.all(FX.chat.map((b, i) => run("CHAT", cfg, chatHandler, b).then((r) => ({ label: FX.chatLabels[i], ...r }))));
+      await save(`chat:${cfg}`, { cfg, results });
       return res.status(200).json({ cfg, results });
     }
     if (q.step === "summary") {

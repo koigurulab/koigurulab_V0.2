@@ -1,4 +1,7 @@
 import { modelFor, chatParams, openaiChat } from "./_openai.js";
+
+// 長い生成があるので上限を明示（Vercel の上限 300 秒）
+export const config = { maxDuration: 300 };
 // /api/free-report-stream.js
 export default async function handler(req, res) {
   try {

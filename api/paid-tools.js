@@ -1,4 +1,7 @@
 import { modelFor, chatParams, openaiChat } from "./_openai.js";
+
+// 長い生成があるので上限を明示（Vercel の上限 300 秒）
+export const config = { maxDuration: 300 };
 // /api/paid-tools.js
 // 付録ツール生成API（¥980/¥1,980/¥3,980）
 // summaryJson + tier を受け取り、LINEテンプレ・NGチェックリスト等の構造化JSONを返す
