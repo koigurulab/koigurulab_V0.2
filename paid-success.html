@@ -808,6 +808,54 @@
     }
   }
 
+  // 購入ログ（スプシ）。決済確認の直後に1セッション1回だけ送る
+  function sendPurchaseLog(token, sessionId, tier) {
+    const purchaseLogKey = "koi_purchase_log_" + sessionId;
+    if (localStorage.getItem(purchaseLogKey)) return;
+    localStorage.setItem(purchaseLogKey, "1");
+    const tierPriceMap = { "480": 480, "980": 980, "1980": 1980, "3980": 3980 };
+    const tierNameMap  = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
+    const sess = safeJsonParse(localStorage.getItem(`koi_session_${token}`));
+    fetch("/api/log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        event:     "purchase",
+        profile:   sess?.profile || {},
+        tier:      tier,
+        price:     tierPriceMap[tier] || 0,
+        plan_name: tierNameMap[tier]  || "不明",
+        token:     token ? String(token).slice(0, 8) : ""
+      })
+    }).catch(e => console.warn("purchase log failed:", e));
+  }
+
+  // 付録を作り直す（本文はできたが、付録の生成中に画面を閉じた人向け）
+  async function resumeTools(token, saved, statusTextEl) {
+    const tier = String(saved.tier || "");
+    if (!["980", "1980", "3980"].includes(tier)) return false;
+    const summaryJson = loadSummary(token);
+    if (!summaryJson) return false;
+    statusTextEl.textContent = "付録がまだできておらんかったので、今から作るぞ…（1〜2分、この画面を開いたままにしておくれ）";
+    try {
+      const toolsRes = await fetch("/api/paid-tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ summaryJson, tier, reportText: saved.text }),
+      });
+      if (!toolsRes.ok) return false;
+      const toolsData = await toolsRes.json();
+      renderAppendix(toolsData, tier);
+      saveReport(token, { text: saved.text, tier, tools: toolsData });
+      if (typeof gtag === "function") gtag("event", "paid_tools_resumed", { tier });
+      return true;
+    } catch (e) {
+      console.warn("resume tools failed:", e);
+      return false;
+    }
+  }
+
   function getFullText() {
     let text = document.getElementById("out").textContent || "";
     const appendixEl = document.getElementById("appendix");
@@ -973,6 +1021,13 @@
       formatReport();
       if (saved.tools) renderAppendix(saved.tools, saved.tier || tier);
       statusTextEl.textContent = "この端末に保存してある完全版じゃ。何度でも読み返すがよい。";
+      if (!saved.tools && ["980", "1980", "3980"].includes(String(saved.tier || ""))) {
+        resumeTools(token, saved, statusTextEl).then((ok) => {
+          statusTextEl.textContent = ok
+            ? "付録もそろったぞ。何度でも読み返すがよい。"
+            : "この端末に保存してある完全版じゃ。付録は作れんかったので、時間をおいてもう一度開いてみておくれ。";
+        });
+      }
       retryHint.textContent = "読み返しは何度でもできるぞ。PDFやTXTで保存しておくと、ほかの端末でも読めるのじゃ。";
       actionsEl.style.display = "flex";
       retryBtn.style.display = "none";
@@ -1067,6 +1122,10 @@ if (!localStorage.getItem(gaPurchaseKey) && typeof gtag === "function") {
 
   localStorage.setItem(gaPurchaseKey, "1");
 }
+
+    // ★ 購入ログ（スプシ）も決済確認の直後に送る。レポート完成を待つと、
+    //   生成中に画面を閉じた人の購入が記録されない（1セッション1回だけ）
+    sendPurchaseLog(token, sessionId, tier);
 
     // ★ログは token 取得後
     console.log("token:", token);
@@ -1194,7 +1253,7 @@ B）Aができない／設計図が消えている（最後の手段）
 
       // ===== 付録ツール生成（tier 980/1980/3980）=====
       if (tier === "980" || tier === "1980" || tier === "3980") {
-        statusTextEl.textContent = "付録ツールを生成しておる…（もう少しじゃ）";
+        statusTextEl.textContent = "付録ツールを生成しておる…（1〜2分。この画面を開いたままにしておくれ）";
         try {
           const toolsRes = await fetch("/api/paid-tools", {
             method: "POST",
@@ -1221,25 +1280,9 @@ B）Aができない／設計図が消えている（最後の手段）
       // 成功したらretry回数をリセット（運用が楽）
       resetRetries(token);
 
-      // ★ 購入ログ送信（1セッション1回だけ）
-      const purchaseLogKey = "koi_purchase_log_" + sessionId;
-      if (!localStorage.getItem(purchaseLogKey)) {
-        localStorage.setItem(purchaseLogKey, "1");
-        const tierPriceMap = { "480": 480, "980": 980, "1980": 1980, "3980": 3980 };
-        const tierNameMap  = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
-        const sess = safeJsonParse(localStorage.getItem(`koi_session_${token}`));
-        fetch("/api/log", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            event:     "purchase",
-            profile:   sess?.profile || {},
-            tier:      tier,
-            price:     tierPriceMap[tier] || 480,
-            plan_name: tierNameMap[tier]  || "不明",
-            token:     token ? String(token).slice(0, 8) : ""
-          })
-        }).catch(e => console.warn("purchase log failed:", e));
+      // 本文と付録が最後までできたことをGA4に記録（購入数との差で、途中離脱が分かる）
+      if (typeof gtag === "function") {
+        gtag("event", "paid_report_complete", { tier: tier, tools_ok: !!loadSavedReport(token)?.tools });
       }
 
       // ✅ 成功時も actions を出す（保存導線）

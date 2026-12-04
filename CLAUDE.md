@@ -222,6 +222,8 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 | `click_buy` | 購入ボタンクリック | `token_present` |
 | `begin_checkout` | Stripe Checkout 遷移前 | - |
 | `purchase` | 決済確認直後 | `transaction_id, value: 980/1980/3980（verify-paidの判定tier）, currency: "JPY"` |
+| `paid_report_complete` | 本文と付録の生成が最後まで終わった時 | `tier, tools_ok`（purchase との差が生成中の離脱） |
+| `paid_tools_resumed` | 再訪時に、できていなかった付録を作り直した時 | `tier` |
 
 ---
 
@@ -238,7 +240,8 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### 有料レポートの構成（2026/11/27〜）
 - 本文（/api/paid-report）：はじめに、0章〜6章、¥980以上は【7】相手の心理スイッチ、¥1,980以上は【8】リスクシナリオ、¥3,980は【9】あの人の本音（あの人目線の心の声、仙人の見立てと断ってから書く）、結び。本文に付録は書かせない
 - 付録カード（/api/paid-tools、¥980以上）：本文を渡して食い違いを防ぐ。¥980=LINE3本・NG・タイミング・今週やること／¥1,980=LINE10本・NG・タイミング・判定表・分岐シナリオ・7日間プラン／¥3,980=¥1,980の全部＋3ヶ月先の未来シナリオ・あの人の取扱説明書・相性マップ
-- 生成した本文と付録は localStorage `koi_paid_report_${token}` に保存し、再訪時に表示
+- 生成した本文と付録は localStorage `koi_paid_report_${token}` に保存し、再訪時に表示。付録ができていなければ再訪時に作り直す（2026/12/4〜）
+- スプシへの purchase ログは決済確認の直後に送る（2026/12/4〜。以前はレポート完成後だったため、生成中に画面を閉じた人の購入が記録されなかった）
 
 ### テストモード
 - `chat.html?test=1`：A=サンプルで表示（AIなし）／B=6往復を省略してAIで無料レポート／C=通常。GA4・ログ・下書き保存なし、購入ボタンは決済に進まない
