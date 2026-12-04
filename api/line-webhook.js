@@ -19,8 +19,26 @@ const FREE_DAILY = 3;               // 無料で相談できる回数（1日）�
 const HISTORY_KEEP = 10;            // そのまま渡す直近の発言数
 const HISTORY_MAX = 16;             // これを超えたら古い分を要約に回す
 const STATE_TTL = 60 * 60 * 24 * 180; // 180日使われなければ消す
-const MODEL = "gpt-4.1-mini";        // 要約など
-const REPLY_MODEL = (process.env.LINE_REPLY_MODEL || "gpt-4.1").trim(); // 仙人の返事（miniでは共感と質問の質が足りなかった。1返信あたり約2円）
+// モデルは環境変数で差し替えられる（gpt-4.1 / gpt-4.1-mini は2027/1/14にAPIで提供終了）
+//   LINE_REPLY_MODEL   … 仙人の返事
+//   LINE_REPLY_EFFORT  … 返事の推論レベル（none / low / medium / high / xhigh / max。推論モデルのみ）
+//   LINE_SUMMARY_MODEL … 古い発言の要約
+const REPLY_MODEL = (process.env.LINE_REPLY_MODEL || "gpt-4.1").trim();
+const REPLY_EFFORT = (process.env.LINE_REPLY_EFFORT || "").trim();
+const SUMMARY_MODEL = (process.env.LINE_SUMMARY_MODEL || "gpt-4.1-mini").trim();
+const SUMMARY_EFFORT = (process.env.LINE_SUMMARY_EFFORT || "").trim();
+
+// モデルごとにChat Completionsへ渡すパラメータを変える
+//   推論モデル（gpt-5 / gpt-6 / o系）：max_completion_tokens（推論の分も含む）と reasoning_effort。temperature は渡さない
+//   それ以外（gpt-4.1 など）：max_tokens と temperature
+export function chatParams(model, effort, maxOut) {
+  if (/^(gpt-5|gpt-6|o\d)/.test(model)) {
+    const p = { max_completion_tokens: !effort || effort === "none" ? maxOut : maxOut + 4000 };
+    if (effort) p.reasoning_effort = effort;
+    return p;
+  }
+  return { max_tokens: maxOut, temperature: 0.7 };
+}
 
 const OA_NAME = "恋愛仙人";
 
@@ -287,7 +305,7 @@ async function openai(messages, maxTokens) {
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
-    body: JSON.stringify({ model: MODEL, messages, max_tokens: maxTokens, temperature: 0.7 }),
+    body: JSON.stringify({ model: SUMMARY_MODEL, messages, ...chatParams(SUMMARY_MODEL, SUMMARY_EFFORT, maxTokens) }),
   });
   if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
   const j = await r.json();
@@ -304,8 +322,8 @@ const strictObject = (props) => ({
 });
 const STR = { type: "string" };
 const STR_LIST = { type: "array", items: { type: "string" } };
-const TALK_SCHEMA = strictObject({ empathy: STR, reflect: STR, atte: STR, insight: STR, question: STR, choices: STR_LIST });
-const READ_SCHEMA = strictObject({
+export const TALK_SCHEMA = strictObject({ empathy: STR, reflect: STR, atte: STR, insight: STR, question: STR, choices: STR_LIST });
+export const READ_SCHEMA = strictObject({
   empathy: STR,
   pulse: { type: "string", enum: ["高め", "ふつう", "低め", "読めない"] },
   pulse_reason: STR,
@@ -347,14 +365,14 @@ export function composeReply(o, { read = false, allowAtte = true } = {}) {
 export async function senninReply(messages, opts = {}) {
   const read = !!opts.read;
   const model = opts.model || REPLY_MODEL;
+  const effort = opts.effort ?? REPLY_EFFORT;
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
     body: JSON.stringify({
       model,
       messages,
-      max_tokens: 1000,
-      temperature: 0.7,
+      ...chatParams(model, effort, 1000),
       response_format: {
         type: "json_schema",
         json_schema: { name: read ? "sennin_read" : "sennin_talk", strict: true, schema: read ? READ_SCHEMA : TALK_SCHEMA },
