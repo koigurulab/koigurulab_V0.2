@@ -63,7 +63,8 @@ STRIPE_PRICE_ID_3980    # ¥3,980 仙人の秘伝書（2026/12/4〜）
 NEXT_PUBLIC_APP_URL     # 本番 URL（例: https://koigurulab.vercel.app）
 LINE_CHANNEL_SECRET     # LINE仙人：Webhookの署名検証（2026/12〜）
 LINE_CHANNEL_ACCESS_TOKEN # LINE仙人：返信・考え中の表示
-KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）
+KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）。Vercelの連携で自動設定
+LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任意、テスト用）
 FREE_REPORT_MODEL       # 無料レポート用モデル（デフォルト: gpt-4.1）
 ```
 
@@ -256,10 +257,13 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 
 ### LINEの仙人（段階1：無料、2026/12〜）
 - 方針：サブスクはLINEで。まず無料（1日3回）で出して継続率を見て、続けて使われれば月額980円（Stripe）をつける。LINEのメンバーシップは手数料（App内課金35%）が高いので使わない
-- api/line-webhook.js：LINE公式 @255gxttc のWebhook。返信は Reply API だけ（LINEの通数に数えない）。1日3回まで、超えたら月額の先行登録（postback waitlist）を案内。画像は月額の目玉（スクショ読み解き）として先行登録を案内。強い落ち込みの言葉には回数に関係なく #いのちSOS（0120-061-338）とまもろうよこころを案内
-- 記憶：Upstash Redis の koi:line:u:{userId}（プロフィール、Webのまとめ、LINEのまとめ、直近10発言、1日の回数）。16発言を超えたら古い分を要約。180日で消える
+- api/line-webhook.js：LINE公式 @255gxttc のWebhook。返信は Reply API だけ（LINEの通数に数えない）。1日3回まで、超えたら月額の先行登録（postback waitlist）を案内。強い落ち込みの言葉には回数に関係なく #いのちSOS（0120-061-338）とまもろうよこころを案内
+- 返事の型（2026/12/4〜）：共感1文 → 当て1〜2文（1返信に1つ、同じ当ては繰り返さない）→ 見立てか次の一手 → 押せるボタン2〜3択（quickReply）。返事はJSON（text / replies / choices）で受け取る
+- 読み解き（2026/12/4〜、無料の1日3回の中で使える）：あの人とのトーク画面のスクショ、または貼った文面 → 脈の温度・あの人の心の声・返すコツ ＋ 返信案3つ（1つずつ別の吹き出し、長押しでコピー）。画像は保存しない。「あの人のLINEを読み解く」ボタンは送り方の案内だけで回数に数えない
+- LINE_UNLIMITED_HASHES：回数の上限をかけない人（スプシ token 列の8文字、カンマ区切り）。オーナーの調整・テスト用
+- 記憶：Upstash Redis（koigurulab-redis-shared、東京、無料。占いばあやと共用。ばあやのキーは paid: free: share: rl: ip: sess: ua:、仙人は koi:）の koi:line:u:{userId}（プロフィール、Webのまとめ、LINEのまとめ、直近10発言、1日の回数）。16発言を超えたら古い分を要約。180日で消える。無料のUpstashは使われない期間が続くと休止される（旧DBは2026/11に休止）
 - 引き継ぎ：購入画面のボタン → /api/line-handoff が合言葉（6文字）を作り、要点を koi:handoff:{合言葉} に7日間保存 → LINEで合言葉を送ると記憶に移して削除
-- スプシへの記録（相談の中身は送らない）：event が line_follow / line_msg / line_limit / line_image / line_waitlist / line_handoff / line_crisis。token列はユーザーIDのハッシュ8文字、plan_name列に day=回数,total=累計
+- スプシへの記録（相談の中身は送らない）：event が line_follow / line_msg / line_limit / line_image / line_waitlist / line_handoff / line_crisis。token列はユーザーIDのハッシュ8文字、plan_name列に day=回数,total=累計（読み解きの時は ,mode=read、スクショは line_image で ,mode=image）
 - 段階1の成功指標：LINEで相談した人のうち、1週間以内に別の日にまた相談した人が3割以上
 
 ### テストモード
