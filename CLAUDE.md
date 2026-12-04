@@ -229,9 +229,12 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 | `purchase` | 決済確認直後 | `transaction_id, value: 980/1980/3980（verify-paidの判定tier）, currency: "JPY"` |
 | `paid_report_complete` | 本文と付録の生成が最後まで終わった時 | `tier, tools_ok`（purchase との差が生成中の離脱） |
 | `paid_tools_resumed` | 再訪時に、できていなかった付録を作り直した時 | `tier` |
-| `line_handoff_click` | 購入画面の、LINEで仙人に続きを相談するボタン | - |
-| `line_handoff_code` | 合言葉ができた時 | - |
-| `line_open` | LINEを開くリンクを押した時 | `with_code` |
+| `paywall_decline` | 購入画面の「今は購入しない」を押した時 | - |
+| `paywall_reopen` | 断った後に「やっぱり完全版を見る」を押した時 | - |
+| `line_mini_click` | 購入画面の小さな「LINEでも仙人に相談できるぞ」を押した時 | - |
+| `line_handoff_click` | LINEで仙人に続きを相談するボタン | `location: paywall/decline/paid`（paid は `tier` も） |
+| `line_handoff_code` | 合言葉ができた時 | `location`（paid は `perk`） |
+| `line_open` | LINEを開くリンクを押した時 | `with_code, location` |
 
 ---
 
@@ -262,7 +265,9 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - 読み解き（2026/12/4〜、無料の1日3回の中で使える）：あの人とのトーク画面のスクショ、または貼った文面 → 脈の温度・あの人の心の声・返すコツ ＋ 返信案3つ（1つずつ別の吹き出し、長押しでコピー）。画像は保存しない。「あの人のLINEを読み解く」ボタンは送り方の案内だけで回数に数えない
 - LINE_UNLIMITED_HASHES：回数の上限をかけない人（スプシ token 列の8文字、カンマ区切り）。オーナーの調整・テスト用
 - 記憶：Upstash Redis（koigurulab-redis-shared、東京、無料。占いばあやと共用。ばあやのキーは paid: free: share: rl: ip: sess: ua:、仙人は koi:）の koi:line:u:{userId}（プロフィール、Webのまとめ、LINEのまとめ、直近10発言、1日の回数）。16発言を超えたら古い分を要約。180日で消える。無料のUpstashは使われない期間が続くと休止される（旧DBは2026/11に休止）
-- 引き継ぎ：購入画面のボタン → /api/line-handoff が合言葉（6文字）を作り、要点を koi:handoff:{合言葉} に7日間保存 → LINEで合言葉を送ると記憶に移して削除
+- 引き継ぎ：/api/line-handoff が合言葉（6文字）を作り、要点を koi:handoff:{合言葉} に7日間保存 → LINEで合言葉を送ると記憶に移して削除
+- WebからLINEへの入口（2026/12/4〜）：①購入画面は目立たない小さなリンクだけ（無料のLINEに逃げて買う人が減らないように）②「今は購入しない」を押すと、仙人がLINEの続きを案内して大きな緑ボタン＋「やっぱり完全版を見る」③購入後のレポート画面（paid-success.html の showLineCard、本文の後ろ＋冒頭にリンク）。TikTokから直接LINEに入る道は作らない（Webで有料レポートを買うほど悩みが深い人を、LINEの月額につなげたいので）
+- 購入者特典：決済後の画面から作った合言葉は、line-handoff が Stripe で支払い済みを確かめて perk（30日間・1日5回、tier）をつける。1つの購入で特典つきの合言葉は3つまで（koi:perk:{session_id}）。LINEの仙人は state.perk がある間、上限を5回にし、購入したレポート名を知った上で話す
 - スプシへの記録（相談の中身は送らない）：event が line_follow / line_msg / line_limit / line_image / line_waitlist / line_handoff / line_crisis。token列はユーザーIDのハッシュ8文字、plan_name列に day=回数,total=累計（読み解きの時は ,mode=read、スクショは line_image で ,mode=image）
 - 段階1の成功指標：LINEで相談した人のうち、1週間以内に別の日にまた相談した人が3割以上
 

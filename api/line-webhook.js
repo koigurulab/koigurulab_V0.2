@@ -95,6 +95,11 @@ function choiceQuick(choices) {
     .map((c) => ({ type: "action", action: { type: "message", label: c.slice(0, 20), text: c.slice(0, 300) } }));
 }
 
+// 1日に相談できる回数（購入者特典がある間は増える）
+const TIER_NAME = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
+const perkActive = (state) => !!(state.perk && Number(state.perk.until) > Date.now());
+const dailyLimit = (state) => (perkActive(state) ? Number(state.perk.daily) || FREE_DAILY : FREE_DAILY);
+
 const isUnlimited = (uid) =>
   env("LINE_UNLIMITED_HASHES").split(",").map((s) => s.trim()).filter(Boolean).includes(userHash(uid));
 
@@ -183,6 +188,7 @@ export function buildSystem(state) {
   if (p.mental) lines.push(`その時の心の状態：${p.mental}`);
   if (state.webSummary) lines.push(`Webでの相談のまとめ：${state.webSummary}`);
   if (state.summary) lines.push(`これまでのLINEでの相談のまとめ：${state.summary}`);
+  if (state.perk?.tier && TIER_NAME[state.perk.tier]) lines.push(`Webで完全版レポート（${TIER_NAME[state.perk.tier]}）を買って読んでいる`);
 
   return `あなたは恋愛相談サービス恋ぐるラボの「恋愛仙人」。LINEのトークで、相談者と1対1で話している。
 
@@ -384,11 +390,16 @@ async function handleEvent(ev) {
       state.profile = h.profile || null;
       state.webSummary = h.webSummary || "";
       if (Array.isArray(h.dialog) && state.history.length === 0) state.history = h.dialog.slice(-6); // LINEで話した記録があれば残す
+      const paidPerk = h.perk && Number(h.perk.until) > Date.now();
+      if (paidPerk && (!state.perk || Number(state.perk.until) < Number(h.perk.until))) state.perk = h.perk;
       await setJSON(key, state, STATE_TTL);
       await redis(["DEL", `koi:handoff:${code.toUpperCase()}`]);
       const name = h.profile?.name ? `${h.profile.name}よ、` : "";
-      await reply(ev.replyToken, [textMsg(`${name}待っておったぞ。Webで聞いた話は、ちゃんと覚えておる。\nあれから、あの人とは何か動きがあったか？ 気になっておることを、そのまま送ってくれ。`)]);
-      await logEvent("line_handoff", uid, "");
+      const msg = paidPerk
+        ? `${name}待っておったぞ。完全版、読んでくれたか。レポートの中身は、ちゃんと覚えておる。\n\n買ってくれたお礼に、今日から30日間は1日${h.perk.daily}回まで相談できるぞ。\n読んで気になったところでも、あの人から来たLINEのスクショでもよい。そのまま送ってくれ。`
+        : `${name}待っておったぞ。Webで聞いた話は、ちゃんと覚えておる。\nあれから、あの人とは何か動きがあったか？ 気になっておることを、そのまま送ってくれ。`;
+      await reply(ev.replyToken, [textMsg(msg, GREETING_QUICK)]);
+      await logEvent("line_handoff", uid, paidPerk ? `perk=${h.perk.tier || "paid"}` : "");
       return;
     }
     if (/^合言葉/.test(text)) {
@@ -401,7 +412,8 @@ async function handleEvent(ev) {
   const unlimited = isUnlimited(uid);
   const today = jstDay();
   if (state.day !== today) { state.day = today; state.count = 0; }
-  if (!unlimited && state.count >= FREE_DAILY) {
+  const limit = dailyLimit(state);
+  if (!unlimited && state.count >= limit) {
     await reply(ev.replyToken, [textMsg(LIMIT_REACHED, WAITLIST_QUICK)]);
     await logEvent("line_limit", uid, `total=${state.total}`);
     return;
@@ -441,8 +453,8 @@ async function handleEvent(ev) {
 
   state.count += 1;
   state.total += 1;
-  const left = FREE_DAILY - state.count;
-  const tail = !unlimited && left === 0 ? "\n\n（今日の無料の相談は、これで最後じゃ。また明日な）" : "";
+  const left = limit - state.count;
+  const tail = !unlimited && left === 0 ? "\n\n（今日の相談は、これで最後じゃ。また明日な）" : "";
   const quick = choiceQuick(out.choices);
 
   // 読み解きの時は、返信案を1つずつ別の吹き出しにする（長押しで1つだけコピーできるように）

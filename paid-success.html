@@ -449,6 +449,44 @@
         line-height: 1.75 !important;
       }
     }
+
+    /* 購入後：LINEで仙人に続きを相談するカード */
+    .line-card{
+      margin: 18px 0 6px;
+      padding: 16px;
+      border-radius: 16px;
+      border: 1px solid rgba(6,199,85,.35);
+      background: #f0fbf4;
+    }
+    .line-card[hidden]{ display:none; }
+    .line-card-head{ display:flex; gap:12px; align-items:center; }
+    .line-card-head img{ width:52px; height:52px; object-fit:contain; flex-shrink:0; }
+    .line-card-title{ font-weight:800; font-size:15px; line-height:1.5; color: var(--ink); }
+    .line-card-sub{ font-size:12px; color: var(--muted); line-height:1.6; margin-top:2px; }
+    .line-card-perk{
+      margin: 12px 0 0;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: #fff;
+      border: 1px dashed rgba(6,199,85,.55);
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.5;
+      color: var(--ink);
+    }
+    .line-card-btn{
+      display:block; width:100%;
+      margin: 12px 0 0;
+      padding: 13px 16px;
+      border-radius: 12px; border: 0;
+      background: #06C755; color: #fff;
+      font-size: 15px; font-weight: 800;
+      text-align: center; text-decoration: none;
+      cursor: pointer;
+    }
+    .line-card-btn[disabled]{ opacity:.7; cursor: default; }
+    .line-card-note{ font-size: 11px; color: var(--muted); text-align:center; margin-top: 6px; line-height:1.6; }
+    .line-jump{ color: #059669; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -477,6 +515,8 @@
       <pre id="out"></pre>
 
       <div id="appendix" class="appendix"></div>
+
+      <div id="lineCard" class="line-card" hidden></div>
 
       <div class="actions" id="actions">
         <button class="btn" id="retry">もう一度生成する</button>
@@ -950,12 +990,74 @@
     }
   }
 
+  // 購入後：このレポートを読んだ仙人に、LINEで続きを相談する（購入者は30日間1日5回）
+  function showLineCard(token, sessionId, tier) {
+    const card = document.getElementById("lineCard");
+    if (!card || card.dataset.ready) return;
+    card.dataset.ready = "1";
+    card.hidden = false;
+    card.innerHTML =
+      '<div class="line-card-head"><img src="./assets/senin_320.webp" alt="">' +
+      '<div><div class="line-card-title">このレポートを読んだわしに、LINEで続きを相談せんか</div>' +
+      '<div class="line-card-sub">あの人から来たLINEのスクショを送れば、脈の温度と、すぐ使える返し方も考えるぞ</div></div></div>' +
+      '<div class="line-card-perk">🎁 買ってくれたお礼に、30日間は1日5回まで相談できる（ふつうは1日3回）</div>' +
+      '<button type="button" class="line-card-btn" id="lineCardBtn">💬 LINEで仙人に続きを相談する</button>' +
+      '<div class="line-card-note" id="lineCardNote">レポートの要点を合言葉で引き継ぐから、説明し直さなくてよいぞ（引き継ぎのため7日間だけサーバーに保存）</div>';
+    const btn = document.getElementById("lineCardBtn");
+    const note = document.getElementById("lineCardNote");
+    const LINE_ID = "@255gxttc";
+    btn.addEventListener("click", async () => {
+      if (typeof gtag === "function") gtag("event", "line_handoff_click", { location: "paid", tier });
+      btn.disabled = true;
+      btn.textContent = "合言葉を作っておる…";
+      let code = "";
+      let perk = false;
+      try {
+        const sess = safeJsonParse(localStorage.getItem(`koi_session_${token}`)) || {};
+        const sj = loadSummary(token) || {};
+        const dialog = (Array.isArray(sess.history) ? sess.history : [])
+          .filter(m => m && (m.role === "user" || m.role === "assistant") && (m.content || m.text))
+          .slice(-6)
+          .map(m => ({ role: m.role, text: String(m.content || m.text) }));
+        const r = await fetch("/api/line-handoff", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: sess.profile || {},
+            summary: { title: sj.title, opening_current_position: sj.opening_current_position, partner_key_traits: sj.partner_key_traits },
+            dialog,
+            paid: { session_id: sessionId, tier },
+          }),
+        });
+        if (r.ok) { const j = await r.json(); code = j.code || ""; perk = !!j.perk; }
+      } catch (e) {
+        console.warn("line handoff failed:", e);
+      }
+      const link = document.createElement("a");
+      link.className = "line-card-btn";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      if (code) {
+        link.href = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_ID)}/?${encodeURIComponent("合言葉 " + code)}`;
+        link.textContent = "LINEを開いて合言葉を送る";
+        note.textContent = `合言葉：${code}　LINEで仙人に送ると、レポートの続きから話せるぞ（7日間有効）` + (perk ? "。購入のお礼も、この合言葉で受け取れる" : "");
+        if (typeof gtag === "function") gtag("event", "line_handoff_code", { location: "paid", perk });
+      } else {
+        link.href = `https://line.me/R/ti/p/${LINE_ID}`;
+        link.textContent = "LINEで仙人を友だちに追加する";
+        note.textContent = "合言葉は作れんかったが、LINEで悩みをそのまま送ってくれれば相談できるぞ";
+      }
+      link.addEventListener("click", () => { if (typeof gtag === "function") gtag("event", "line_open", { with_code: !!code, location: "paid" }); });
+      btn.replaceWith(link);
+    });
+  }
+
   // 完成後は見出しと案内文を「できた」に切り替える
   function setFinishedHeader() {
     const t = document.getElementById("pageTitle");
     if (t) t.textContent = "お主の完全版じゃ";
     const h = document.getElementById("progress-copy");
-    if (h) h.innerHTML = "できあがったぞ。焦らず、気になる章から読んでいけばよい。<br>この端末なら、あとから開いても読み返せる。ほかの端末で読むなら、下のボタンでPDFかTXTに保存しておくのじゃ。";
+    if (h) h.innerHTML = "できあがったぞ。焦らず、気になる章から読んでいけばよい。<br>この端末なら、あとから開いても読み返せる。ほかの端末で読むなら、下のボタンでPDFかTXTに保存しておくのじゃ。<br><a class=\"line-jump\" href=\"#lineCard\">読み終えたら、LINEでわしに続きを相談できるぞ（購入のお礼つき）</a>";
   }
 
   function escHtml(str) {
@@ -1032,6 +1134,7 @@
       actionsEl.style.display = "flex";
       retryBtn.style.display = "none";
       wireSaveButtons(token);
+      showLineCard(token, sessionId, String(saved.tier || tier || ""));
       isRunning = false;
       return;
     }
@@ -1290,6 +1393,9 @@ B）Aができない／設計図が消えている（最後の手段）
 
       // ✅ 保存/コピーを有効化
       wireSaveButtons(token);
+
+      // LINEで仙人に続きを相談する（購入者特典つき）
+      showLineCard(token, sessionId, tier);
 
     } catch (e) {
       clearProgressTimers();

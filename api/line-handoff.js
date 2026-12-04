@@ -24,11 +24,45 @@ async function redis(cmd) {
 
 const cut = (v, n) => String(v ?? "").slice(0, n);
 
+// 購入者特典：30日間、1日5回まで（ふつうは3回）。Stripeで支払い済みを確かめてからつける
+const PERK_DAYS = 30;
+const PERK_DAILY = 5;
+const PERK_MAX_CODES = 3; // 1つの購入で特典つきの合言葉を作れる回数（作り直し用に少し余裕をもたせる）
+const TIER_BY_AMOUNT = { 480: "480", 980: "980", 1980: "1980", 3980: "3980" };
+
+async function verifyPurchase(sessionId) {
+  const key = (process.env.STRIPE_SECRET_KEY || "").trim();
+  if (!key || !/^cs_[A-Za-z0-9_]+$/.test(String(sessionId || ""))) return null;
+  try {
+    const r = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!r.ok) return null;
+    const s = await r.json();
+    if (s.payment_status !== "paid") return null;
+    return { tier: TIER_BY_AMOUNT[s.amount_total] || String(s.metadata?.tier || "") };
+  } catch (e) {
+    console.warn("[handoff] stripe check failed", String(e));
+    return null;
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   if (!REDIS_URL || !REDIS_TOKEN) return res.status(503).json({ error: "storage not ready" });
 
-  const { profile = {}, summary = {}, dialog = [] } = req.body || {};
+  const { profile = {}, summary = {}, dialog = [], paid = null } = req.body || {};
+
+  // 購入者特典（決済後のレポート画面から来た時だけ）
+  let perk = null;
+  if (paid && paid.session_id) {
+    const v = await verifyPurchase(paid.session_id);
+    if (v) {
+      const n = await redis(["INCR", `koi:perk:${paid.session_id}`]);
+      if (n === 1) await redis(["EXPIRE", `koi:perk:${paid.session_id}`, String(60 * 60 * 24 * PERK_DAYS)]);
+      if (n <= PERK_MAX_CODES) perk = { daily: PERK_DAILY, until: Date.now() + PERK_DAYS * 24 * 3600e3, tier: v.tier };
+    }
+  }
 
   // 仙人が続きを話すのに要るものだけを残す（長さも切る）
   const keepProfile = {};
@@ -50,11 +84,11 @@ export default async function handler(req, res) {
   let code = "";
   for (let i = 0; i < 5; i++) {
     code = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
-    const ok = await redis(["SET", `koi:handoff:${code}`, JSON.stringify({ profile: keepProfile, webSummary, dialog: keepDialog, createdAt: new Date().toISOString() }), "EX", String(TTL), "NX"]);
+    const ok = await redis(["SET", `koi:handoff:${code}`, JSON.stringify({ profile: keepProfile, webSummary, dialog: keepDialog, perk, createdAt: new Date().toISOString() }), "EX", String(TTL), "NX"]);
     if (ok === "OK") break;
     code = "";
   }
   if (!code) return res.status(500).json({ error: "could not create code" });
 
-  return res.status(200).json({ code });
+  return res.status(200).json({ code, perk: !!perk });
 }
