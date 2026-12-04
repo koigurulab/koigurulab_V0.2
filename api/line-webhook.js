@@ -8,12 +8,14 @@
 //                              … 相談の記憶と、1日の回数
 //   OPENAI_API_KEY
 //   LOG_WEBHOOK_URL（任意）     … 利用の記録をスプシへ（相談の中身は送らない）
+//   LINE_UNLIMITED_HASHES（任意）… 回数の上限をかけない人（スプシの token 列の8文字をカンマ区切り。調整・テスト用）
 //
 // 返信は Reply API だけを使う（LINEの通数に数えられない）。Push は使わない。
+// スクショ（画像）は読み解きに使うだけで保存しない。
 
 import crypto from "crypto";
 
-const FREE_DAILY = 3;               // 無料で相談できる回数（1日）
+const FREE_DAILY = 3;               // 無料で相談できる回数（1日）。スクショの読み解きも1回に数える
 const HISTORY_KEEP = 10;            // そのまま渡す直近の発言数
 const HISTORY_MAX = 16;             // これを超えたら古い分を要約に回す
 const STATE_TTL = 60 * 60 * 24 * 180; // 180日使われなければ消す
@@ -84,6 +86,39 @@ const WAITLIST_QUICK = [
   { type: "action", action: { type: "postback", label: "先行登録する", data: "waitlist", displayText: "先行登録する" } },
 ];
 
+// 相談者が次に押すボタン（押すと、その言葉が相談者の発言として送られる）
+function choiceQuick(choices) {
+  return (Array.isArray(choices) ? choices : [])
+    .map((c) => String(c || "").replace(/[“”"]/g, "").trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((c) => ({ type: "action", action: { type: "message", label: c.slice(0, 20), text: c.slice(0, 300) } }));
+}
+
+const isUnlimited = (uid) =>
+  env("LINE_UNLIMITED_HASHES").split(",").map((s) => s.trim()).filter(Boolean).includes(userHash(uid));
+
+// あの人とのトーク画面（画像）を受け取り、AIに渡せる形にする。保存はしない
+async function getImageDataUrl(message) {
+  if (message?.contentProvider && message.contentProvider.type !== "line") return "";
+  try {
+    const r = await fetch(`https://api-data.line.me/v2/bot/message/${encodeURIComponent(message.id)}/content`, {
+      headers: { Authorization: `Bearer ${env("LINE_CHANNEL_ACCESS_TOKEN")}` },
+    });
+    if (!r.ok) {
+      console.warn("[LINE] content error", r.status);
+      return "";
+    }
+    const type = (r.headers.get("content-type") || "image/jpeg").split(";")[0];
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 15 * 1024 * 1024) return "";
+    return `data:${type};base64,${buf.toString("base64")}`;
+  } catch (e) {
+    console.warn("[LINE] content failed", String(e));
+    return "";
+  }
+}
+
 // 利用の記録（スプシ）。相談の中身は送らない
 async function logEvent(event, uid, detail) {
   const url = env("LOG_WEBHOOK_URL");
@@ -103,19 +138,26 @@ async function logEvent(event, uid, detail) {
 const GREETING =
   "よう来たのう。わしは恋愛仙人じゃ。\n" +
   "ここでは、恋の悩みをいつでもわしに話してよいぞ。1日3回までは無料じゃ。\n\n" +
-  "Webで相談した者は、そのとき出た合言葉を送ってくれ。続きから話せるぞ。\n" +
+  "あの人から来たLINEのスクショを送れば、脈の温度と、すぐ使える返し方も考えるぞ。\n\n" +
+  "Webで相談した者は、そのとき出た合言葉を送ってくれ。続きから話せる。\n" +
   "初めての者は、今の悩みをそのまま送ってくれればよい。\n\n" +
   "※わしはAIの仙人じゃ。お医者さんやカウンセラーの代わりにはならんから、そこは覚えておいてくれ。";
+
+const GREETING_QUICK = choiceQuick(["あの人のLINEを読み解く", "悩みを聞いてほしい"]);
 
 const LIMIT_REACHED =
   "今日の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
   "もっと話したい者のために、月額で相談し放題になる仙人の相談室を支度しておる。" +
   "始まった時に知らせを受け取るか？";
 
-const IMAGE_REPLY =
-  "あの人とのトーク画面を読み解くのは、支度中の仙人の相談室（月額）の目玉にするつもりじゃ。\n" +
-  "今は文字で、あの人から来た言葉をそのまま送ってくれれば、一緒に考えるぞ。\n\n" +
-  "相談室が始まった時に知らせを受け取るか？";
+// 「あの人のLINEを読み解く」ボタンを押した時（回数には数えない）
+const READ_ASK_RE = /^(あの人の)?(LINE|ライン|ﾗｲﾝ|トーク)を?読み解/i;
+const READ_ASK_REPLY =
+  "よし、あの人とのトーク画面をスクショして送ってくれ。あの人から来た文を、そのまま貼ってもよいぞ。\n" +
+  "脈の温度と、あの人の心の声、それにすぐ使える返し方を3つ考えるからのう。\n\n" +
+  "※画像は読み解きに使うだけで、保存はせんぞ。";
+
+const READ_IMAGE_PROMPT = "（あの人とのトーク画面のスクショを送る。読み解いてくれ）";
 
 const CRISIS_REPLY =
   "話してくれて、ありがとう。そこまでしんどい気持ちを、ひとりで抱えておったんじゃな。\n\n" +
@@ -129,7 +171,7 @@ const CRISIS_REPLY =
 const CRISIS_RE = /(死にたい|しにたい|消えたい|きえたい|自殺|じさつ|リスカ|自傷|首を吊|首吊|飛び降り|生きてる意味|生きている意味|生きる意味がな|もう終わりにしたい|いなくなりたい)/;
 
 // ───────── 仙人の人格 ─────────
-function buildSystem(state) {
+export function buildSystem(state) {
   const p = state.profile || {};
   const lines = [];
   if (p.name) lines.push(`ニックネーム：${p.name}`);
@@ -154,10 +196,31 @@ function buildSystem(state) {
 - あの人の気持ちは断定せず、仙人の見立てとして話す。相談者が話していない出来事を作らない。
 - MBTIや恋愛16タイプは、分かっている時だけ自然に使う。
 
-長さと形：
-- LINEで読みやすいよう、150〜350字。2〜3つの短い段落に分ける。
+返事は項目に分けて書く（項目ごとの決まり）：
+- mode：あの人から来たLINEの文面が貼られた時、トーク画面のスクショが送られた時、あの人の言葉を引用してどう返すか聞いている時は read。それ以外は talk。
+- feeling：相談者の気持ちを1文で受け止める。言われたことをなぞるだけにせず、その気持ちに名前をつける（例：悔しさと、置いていかれたような寂しさが一緒に来ておるのう）。
+- atte：当てを1つ。相談者の性格や恋のクセを、占い師が言い当てるように1〜2文で言う。
+  - 根拠は、相談者が話した具体的な行動にする（例：告白も、家に行く話も、お主から言い出したじゃろう。お主は、決めたら自分から動ける男じゃ）。誠実、優しい、のような、ほめ言葉だけの当てにしない。
+  - これまでの返事で言った当ては、言い換えても繰り返さない。新しい話が出た時は、その話から当てる。
+- insight（talk の時）：見立てか次の一手を2〜3文。相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う。
+  - 相談者が、あの人がなぜそうしたのか悩んでいる時は、あの人の気持ちの見立てを話す（例：あの子は、好きになりきる前に距離が縮まるのが早くて、怖くなったのかもしれん）。
+  - 焦らず、自分を大切に、愛される価値はある、のような決まり文句だけで終えない。問いかけで終えなくてよい。
+  - read の時は空にする。
+- pulse（read の時）：脈の温度。高め／ふつう／低め のどれか。あの人が距離を置きたがっている、断っている時は 低め。talk の時は なし。
+- pulse_reason（read の時）：そう見た理由を1文。あの人の文面のどこを見たか分かるように（例：スタンプだけでも、すぐに返してくれておるからのう）。
+- heart_voice（read の時）：あの人の心の声を、あの人のセリフとして1〜2文。鍵括弧はつけない（例：楽しかったけど、なんて返せばいいか分からんかった）。
+- tip（read の時）：返す時のコツを1文。「返すコツは、」に続く形で書く（例：質問ぜめにせず、返しやすい一言にすることじゃ）。
+- replies（read の時）：相談者があの人にそのまま送れる返信文を3つ。上から、短め／ふつう／一歩ふみこむ。
+  - 仙人の口調ではなく、相談者がふだん書いている口調で書く。1つ40字くらいまで。
+  - 一歩ふみこむ返信には、日にちや行き先など、具体的な提案を1つ入れる。
+  - あの人が距離を置きたがっている、断っている時は、3つとも追いかけない文にし、提案は入れない。
+  - スクショの文字が読めない時は、pulse_reason に読めないと正直に書き、replies は空にする。
+  - talk の時は空にする。
+- choices：相談者が次に押すボタンを2〜3個。相談者が言いそうな言葉で書く（例：あの人の本音をもっと／次どうすればいい？／気持ちを聞いてほしい）。1つ12字以内。あの人とのLINEのやり取りの話が出ていて、まだ読み解いていなければ「あの人のLINEを読み解く」を必ず入れる。
+- feeling・atte・insight を合わせて150〜300字。かたい言葉（証、築く、賢明、尊重する、など）は使わず、話し言葉で書く。
+
+形：
 - Markdownの記号（#、**、- の箇条書きなど）は使わない。言葉を“”や"で囲まない。鍵括弧「」はセリフの時だけ使う。
-- 話を続けやすい問いかけを最後に1つ入れてよい（毎回でなくてよい）。
 
 安全：
 - 死にたい、消えたい、自分や誰かを傷つけたい気持ちが見えたら、恋愛の助言より先に気持ちを受け止め、#いのちSOS（0120-061-338、24時間・無料）など人に話せる窓口を伝える。
@@ -177,6 +240,73 @@ async function openai(messages, maxTokens) {
   if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
   const j = await r.json();
   return (j?.choices?.[0]?.message?.content || "").trim();
+}
+
+// 仙人の返事を項目ごとに受け取り、LINEの文章にはこちらで組み立てる（書き出しや順番がぶれないように）
+const REPLY_SCHEMA = {
+  type: "object",
+  properties: {
+    mode: { type: "string", enum: ["talk", "read"] },
+    feeling: { type: "string" },
+    atte: { type: "string" },
+    insight: { type: "string" },
+    pulse: { type: "string", enum: ["高め", "ふつう", "低め", "なし"] },
+    pulse_reason: { type: "string" },
+    heart_voice: { type: "string" },
+    tip: { type: "string" },
+    replies: { type: "array", items: { type: "string" } },
+    choices: { type: "array", items: { type: "string" } },
+  },
+  required: ["mode", "feeling", "atte", "insight", "pulse", "pulse_reason", "heart_voice", "tip", "replies", "choices"],
+  additionalProperties: false,
+};
+
+const clean = (v) => String(v || "").replace(/[“”"]/g, "").trim();
+// 文の終わりに句点がなければ足す（項目をつなげた時に文がくっつかないように）
+const sentence = (v) => {
+  const s = clean(v);
+  return s && !/[。！？!?」）)]$/.test(s) ? s + "。" : s;
+};
+
+export function composeReply(o) {
+  const replies = (Array.isArray(o.replies) ? o.replies : []).map(clean).filter(Boolean).slice(0, 3);
+  const choices = Array.isArray(o.choices) ? o.choices : [];
+  if (typeof o.text === "string" && !o.feeling) return { text: o.text.trim(), replies, choices }; // 旧形式
+  const head = [sentence(o.feeling), sentence(o.atte)].filter(Boolean).join("");
+  if (o.mode === "read") {
+    const parts = [head];
+    if (o.pulse && o.pulse !== "なし") parts.push(`脈の温度：${o.pulse}じゃ。${sentence(o.pulse_reason)}`);
+    else if (clean(o.pulse_reason)) parts.push(sentence(o.pulse_reason));
+    const voice = clean(o.heart_voice).replace(/^「|」$/g, "");
+    if (voice) parts.push(`あの人の心の声（わしの見立てじゃ）：\n「${voice}」`);
+    const tip = clean(o.tip).replace(/^返すコツは[、,]?/, "");
+    if (tip) parts.push(`返すコツは、${sentence(tip)}`);
+    if (replies.length) parts.push("下に返し方を3つ置いたぞ。長押しでコピーして使うがよい。");
+    return { text: parts.filter(Boolean).join("\n\n"), replies, choices };
+  }
+  return { text: [head, sentence(o.insight)].filter(Boolean).join("\n\n"), replies: [], choices };
+}
+
+export async function senninReply(messages) {
+  const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
+    body: JSON.stringify({
+      model: MODEL,
+      messages,
+      max_tokens: 1000,
+      temperature: 0.7,
+      response_format: { type: "json_schema", json_schema: { name: "sennin_reply", strict: true, schema: REPLY_SCHEMA } },
+    }),
+  });
+  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
+  const j = await r.json();
+  const raw = (j?.choices?.[0]?.message?.content || "").trim();
+  try {
+    return composeReply(JSON.parse(raw));
+  } catch {
+    return { text: raw, replies: [], choices: [] };
+  }
 }
 
 // 古い発言を要約に回す（記憶が長くなりすぎないように）
@@ -207,7 +337,7 @@ async function handleEvent(ev) {
   const key = `koi:line:u:${uid}`;
 
   if (ev.type === "follow") {
-    await reply(ev.replyToken, [textMsg(GREETING)]);
+    await reply(ev.replyToken, [textMsg(GREETING, GREETING_QUICK)]);
     await logEvent("line_follow", uid, "");
     return;
   }
@@ -221,21 +351,24 @@ async function handleEvent(ev) {
 
   if (ev.type !== "message") return;
 
-  if (ev.message.type === "image") {
-    await reply(ev.replyToken, [textMsg(IMAGE_REPLY, WAITLIST_QUICK)]);
-    await logEvent("line_image", uid, "");
-    return;
-  }
-  if (ev.message.type !== "text") {
-    await reply(ev.replyToken, [textMsg("すまぬ、わしは文字しか読めんのじゃ。悩みを文字で送ってくれるか？")]);
+  const mtype = ev.message.type;
+  if (mtype !== "text" && mtype !== "image") {
+    await reply(ev.replyToken, [textMsg("すまぬ、わしが読めるのは文字とスクショだけなんじゃ。悩みを文字で送るか、あの人とのトーク画面を送ってくれるか？")]);
     return;
   }
 
-  const text = String(ev.message.text || "").trim().slice(0, 1500);
+  const isImage = mtype === "image";
+  const text = isImage ? "" : String(ev.message.text || "").trim().slice(0, 1500);
   const state = (await getJSON(key)) || newState();
 
+  // 読み解きボタン：送り方を案内するだけ（回数に数えない）
+  if (!isImage && READ_ASK_RE.test(text)) {
+    await reply(ev.replyToken, [textMsg(READ_ASK_REPLY)]);
+    return;
+  }
+
   // しんどさが強い時は、回数に関係なく窓口を案内する
-  if (CRISIS_RE.test(text)) {
+  if (!isImage && CRISIS_RE.test(text)) {
     await reply(ev.replyToken, [textMsg(CRISIS_REPLY)]);
     state.history.push({ role: "user", content: text }, { role: "assistant", content: CRISIS_REPLY });
     await setJSON(key, state, STATE_TTL);
@@ -244,7 +377,7 @@ async function handleEvent(ev) {
   }
 
   // Webの合言葉（引き継ぎ）
-  const code = (text.match(/^(?:合言葉[\s:：]*)?([A-HJ-NP-Z2-9]{6})$/i) || [])[1];
+  const code = isImage ? "" : (text.match(/^(?:合言葉[\s:：]*)?([A-HJ-NP-Z2-9]{6})$/i) || [])[1];
   if (code) {
     const h = await getJSON(`koi:handoff:${code.toUpperCase()}`);
     if (h) {
@@ -264,27 +397,44 @@ async function handleEvent(ev) {
     }
   }
 
-  // 1日の回数
+  // 1日の回数（スクショの読み解きも1回に数える）
+  const unlimited = isUnlimited(uid);
   const today = jstDay();
   if (state.day !== today) { state.day = today; state.count = 0; }
-  if (state.count >= FREE_DAILY) {
+  if (!unlimited && state.count >= FREE_DAILY) {
     await reply(ev.replyToken, [textMsg(LIMIT_REACHED, WAITLIST_QUICK)]);
     await logEvent("line_limit", uid, `total=${state.total}`);
     return;
   }
 
   await showLoading(uid);
-  let answer = "";
+
+  let userContent = text;
+  let historyUser = text;
+  if (isImage) {
+    const dataUrl = await getImageDataUrl(ev.message);
+    if (!dataUrl) {
+      await reply(ev.replyToken, [textMsg("すまぬ、画像をうまく受け取れなんだ。もう一度、トーク画面のスクショを送ってくれるか？ あの人から来た文をそのまま貼ってくれてもよいぞ。")]);
+      return;
+    }
+    userContent = [
+      { type: "text", text: READ_IMAGE_PROMPT },
+      { type: "image_url", image_url: { url: dataUrl, detail: "high" } },
+    ];
+    historyUser = "（あの人とのトーク画面のスクショを送った）";
+  }
+
+  let out = null;
   try {
-    answer = await openai([
+    out = await senninReply([
       { role: "system", content: buildSystem(state) },
       ...state.history.slice(-HISTORY_KEEP),
-      { role: "user", content: text },
-    ], 700);
+      { role: "user", content: userContent },
+    ]);
   } catch (e) {
     console.warn("[LINE] openai failed", String(e));
   }
-  if (!answer) {
+  if (!out || !out.text) {
     await reply(ev.replyToken, [textMsg("すまぬ、仙人の声がうまく届かなんだ。少し時間をおいて、もう一度送ってくれるか？")]);
     return;
   }
@@ -292,13 +442,25 @@ async function handleEvent(ev) {
   state.count += 1;
   state.total += 1;
   const left = FREE_DAILY - state.count;
-  const tail = left === 0 ? "\n\n（今日の無料の相談は、これで最後じゃ。また明日な）" : "";
-  await reply(ev.replyToken, [textMsg(answer + tail)]);
+  const tail = !unlimited && left === 0 ? "\n\n（今日の無料の相談は、これで最後じゃ。また明日な）" : "";
+  const quick = choiceQuick(out.choices);
 
-  state.history.push({ role: "user", content: text }, { role: "assistant", content: answer });
+  // 読み解きの時は、返信案を1つずつ別の吹き出しにする（長押しで1つだけコピーできるように）
+  const messages = [];
+  if (out.replies.length) {
+    messages.push(textMsg(out.text + tail));
+    out.replies.forEach((r, i) => messages.push(textMsg(r, i === out.replies.length - 1 ? quick : null)));
+  } else {
+    messages.push(textMsg(out.text + tail, quick));
+  }
+  await reply(ev.replyToken, messages);
+
+  const historyAnswer = out.text + (out.replies.length ? `\n（返し方の案）${out.replies.join(" ／ ")}` : "");
+  state.history.push({ role: "user", content: historyUser }, { role: "assistant", content: historyAnswer });
   await compactHistory(state);
   await setJSON(key, state, STATE_TTL);
-  await logEvent("line_msg", uid, `day=${state.count},total=${state.total}`);
+  const mode = isImage ? ",mode=image" : out.replies.length ? ",mode=read" : "";
+  await logEvent(isImage ? "line_image" : "line_msg", uid, `day=${state.count},total=${state.total}${mode}`);
 }
 
 export default async function handler(req, res) {
