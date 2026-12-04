@@ -245,7 +245,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - スプシへの purchase ログは決済確認の直後に送る（2026/12/4〜。以前はレポート完成後だったため、生成中に画面を閉じた人の購入が記録されなかった）
 
 ### チャット画面（2026/12/4〜）
-- 仙人の発言はLINE風（左にアイコン assets/senin_avatar.webp、上に名前、しっぽ付き吹き出し）。chat.html の makeAssistantRow
+- 仙人の発言はLINE風（左にアイコン assets/senin_320.webp をそのまま、上に名前、しっぽ付き吹き出し）。chat.html の makeAssistantRow
 - 無料レポートの冒頭（タイトルの直後）に目次。押すとその章へ飛び、最後のボタンで購入画面の完全版の目次へ飛ぶ（formatReportBubble）
 
 ### テストモード

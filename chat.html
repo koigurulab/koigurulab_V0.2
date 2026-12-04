@@ -282,12 +282,12 @@
     }
     /* LINE風：仙人のアイコン＋名前＋しっぽ付き吹き出し */
     .row.assistant { align-items: flex-start; gap: 8px; }
+    /* アイコンは仙人の画像をそのまま（切り抜かず全身） */
     .row.assistant .avatar {
-      width: 38px; height: 38px; flex: 0 0 38px;
-      border-radius: 50%; object-fit: cover;
-      border: 1px solid #fde2e4; background: #d6eaf8;
+      width: 42px; height: auto; flex: 0 0 42px;
+      object-fit: contain;
     }
-    .row.assistant .msg-col { display: flex; flex-direction: column; min-width: 0; max-width: calc(100% - 46px); }
+    .row.assistant .msg-col { display: flex; flex-direction: column; min-width: 0; max-width: calc(100% - 50px); }
     .row.assistant .msg-name { font-size: 11px; font-weight: 700; color: var(--muted); margin: 1px 0 3px 4px; }
     .row.assistant .msg-col .bubble {
       position: relative;
@@ -871,7 +871,7 @@ function makeAssistantRow(extraClass) {
   row.className = "row assistant" + (extraClass ? " " + extraClass : "");
   const av = document.createElement("img");
   av.className = "avatar";
-  av.src = "./assets/senin_avatar.webp";
+  av.src = "./assets/senin_320.webp";
   av.alt = "恋愛仙人";
   const col = document.createElement("div");
   col.className = "msg-col";
