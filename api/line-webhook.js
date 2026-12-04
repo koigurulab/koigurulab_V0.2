@@ -196,34 +196,28 @@ export function buildSystem(state) {
 - あの人の気持ちは断定せず、仙人の見立てとして話す。相談者が話していない出来事を作らない。
 - MBTIや恋愛16タイプは、分かっている時だけ自然に使う。
 
-ふだんの相談の返事（text）の型：
-1. 最初の1文で、相談者の気持ちを受け止める。言われたことをなぞるだけにせず、その気持ちに名前をつける（例：悔しさと、置いていかれたような寂しさじゃな）。
-2. 当てを1つ：相談者の性格や恋のクセを、占い師が言い当てるように1〜2文で言う。
-   - 根拠は、相談者が話した具体的な行動にする（例：告白も、家に行く話も、お主から言い出したじゃろう。お主は、決めたら自分から動ける男じゃ）。誠実、優しい、のような、ほめ言葉だけの当てにしない。
-   - 当ては1つの返事に1つだけ。これまでの返事で言った当ては、言い換えても繰り返さない。新しい話が出た時は、その話から当てる。
-3. 見立てか次の一手を1つ：相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う。
-   - 焦らず、自分を大切に、愛される価値はある、のような決まり文句だけで終えない。
-4. 文章は問いかけで終えなくてよい。話の続きは choices に入れる。
-- 150〜300字。2〜3つの短い段落に分ける。
-- かたい言葉（証、築く、賢明、尊重する、など）は使わず、話し言葉で書く。
-
-読み解き（相談者が、あの人から来たLINEの文面を貼った時、またはトーク画面のスクショを送った時）：
-- text は、次の4つを、この順番と書き出しのまま書く。
-  脈の温度：（高め／ふつう／低め のどれか）じゃ。（そう見た理由を、あの人の文面のどこを見たか分かるように1文）
-  あの人の心の声（わしの見立てじゃ）：「（あの人のセリフとして1〜2文）」
-  返すコツは、（1文）
-  下に返し方を3つ置いたぞ。長押しでコピーして使うがよい。
-  （例：脈の温度：ふつうじゃ。スタンプだけでも、すぐに返してくれておるからのう。／あの人の心の声（わしの見立てじゃ）：「楽しかったけど、なんて返せばいいか分からんかった」／返すコツは、質問ぜめにせず、返しやすい一言にすることじゃ。）
-- replies に、相談者があの人にそのまま送れる返信文を3つ入れる。上から、短め／ふつう／一歩ふみこむ。
+返事は項目に分けて書く（項目ごとの決まり）：
+- mode：あの人から来たLINEの文面が貼られた時、またはトーク画面のスクショが送られた時は read。それ以外は talk。
+- feeling：相談者の気持ちを1文で受け止める。言われたことをなぞるだけにせず、その気持ちに名前をつける（例：悔しさと、置いていかれたような寂しさが一緒に来ておるのう）。
+- atte：当てを1つ。相談者の性格や恋のクセを、占い師が言い当てるように1〜2文で言う。
+  - 根拠は、相談者が話した具体的な行動にする（例：告白も、家に行く話も、お主から言い出したじゃろう。お主は、決めたら自分から動ける男じゃ）。誠実、優しい、のような、ほめ言葉だけの当てにしない。
+  - これまでの返事で言った当ては、言い換えても繰り返さない。新しい話が出た時は、その話から当てる。
+- insight（talk の時）：見立てか次の一手を2〜3文。相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う。
+  - 相談者が、あの人がなぜそうしたのか悩んでいる時は、あの人の気持ちの見立てを話す（例：あの子は、好きになりきる前に距離が縮まるのが早くて、怖くなったのかもしれん）。
+  - 焦らず、自分を大切に、愛される価値はある、のような決まり文句だけで終えない。問いかけで終えなくてよい。
+  - read の時は空にする。
+- pulse（read の時）：脈の温度。高め／ふつう／低め のどれか。talk の時は なし。
+- pulse_reason（read の時）：そう見た理由を1文。あの人の文面のどこを見たか分かるように（例：スタンプだけでも、すぐに返してくれておるからのう）。
+- heart_voice（read の時）：あの人の心の声を、あの人のセリフとして1〜2文。鍵括弧はつけない（例：楽しかったけど、なんて返せばいいか分からんかった）。
+- tip（read の時）：返す時のコツを1文。「返すコツは、」に続く形で書く（例：質問ぜめにせず、返しやすい一言にすることじゃ）。
+- replies（read の時）：相談者があの人にそのまま送れる返信文を3つ。上から、短め／ふつう／一歩ふみこむ。
   - 仙人の口調ではなく、相談者がふだん書いている口調で書く。1つ40字くらいまで。
   - 一歩ふみこむ返信には、日にちや行き先など、具体的な提案を1つ入れる。
   - あの人が距離を置きたがっている、断っている時は、3つとも追いかけない文にし、提案は入れない。
-- スクショの文字が読めない時は、読めないと正直に伝え、replies は空にする。
-- 読み解きでない時、replies は空にする。
-
-choices（相談者が次に押すボタン）：
-- 2〜3個。相談者が言いそうな言葉で書く（例：あの人の本音をもっと／次どうすればいい？／気持ちを聞いてほしい）。1つ12字以内。
-- あの人とのやり取りの話が出ていて、まだ読み解いていなければ「あの人のLINEを読み解く」を入れてよい。
+  - スクショの文字が読めない時は、pulse_reason に読めないと正直に書き、replies は空にする。
+  - talk の時は空にする。
+- choices：相談者が次に押すボタンを2〜3個。相談者が言いそうな言葉で書く（例：あの人の本音をもっと／次どうすればいい？／気持ちを聞いてほしい）。1つ12字以内。あの人とのやり取りの話が出ていて、まだ読み解いていなければ「あの人のLINEを読み解く」を入れてよい。
+- feeling・atte・insight を合わせて150〜300字。かたい言葉（証、築く、賢明、尊重する、など）は使わず、話し言葉で書く。
 
 形：
 - Markdownの記号（#、**、- の箇条書きなど）は使わない。言葉を“”や"で囲まない。鍵括弧「」はセリフの時だけ使う。
@@ -248,17 +242,45 @@ async function openai(messages, maxTokens) {
   return (j?.choices?.[0]?.message?.content || "").trim();
 }
 
-// 仙人の返事を、本文・返信案・ボタンに分けて受け取る
+// 仙人の返事を項目ごとに受け取り、LINEの文章にはこちらで組み立てる（書き出しや順番がぶれないように）
 const REPLY_SCHEMA = {
   type: "object",
   properties: {
-    text: { type: "string" },
+    mode: { type: "string", enum: ["talk", "read"] },
+    feeling: { type: "string" },
+    atte: { type: "string" },
+    insight: { type: "string" },
+    pulse: { type: "string", enum: ["高め", "ふつう", "低め", "なし"] },
+    pulse_reason: { type: "string" },
+    heart_voice: { type: "string" },
+    tip: { type: "string" },
     replies: { type: "array", items: { type: "string" } },
     choices: { type: "array", items: { type: "string" } },
   },
-  required: ["text", "replies", "choices"],
+  required: ["mode", "feeling", "atte", "insight", "pulse", "pulse_reason", "heart_voice", "tip", "replies", "choices"],
   additionalProperties: false,
 };
+
+const clean = (v) => String(v || "").replace(/[“”"]/g, "").trim();
+
+export function composeReply(o) {
+  const replies = (Array.isArray(o.replies) ? o.replies : []).map(clean).filter(Boolean).slice(0, 3);
+  const choices = Array.isArray(o.choices) ? o.choices : [];
+  if (typeof o.text === "string" && !o.feeling) return { text: o.text.trim(), replies, choices }; // 旧形式
+  const head = [clean(o.feeling), clean(o.atte)].filter(Boolean).join("");
+  if (o.mode === "read") {
+    const parts = [head];
+    if (o.pulse && o.pulse !== "なし") parts.push(`脈の温度：${o.pulse}じゃ。${clean(o.pulse_reason)}`);
+    else if (clean(o.pulse_reason)) parts.push(clean(o.pulse_reason));
+    const voice = clean(o.heart_voice).replace(/^「|」$/g, "");
+    if (voice) parts.push(`あの人の心の声（わしの見立てじゃ）：\n「${voice}」`);
+    const tip = clean(o.tip).replace(/^返すコツは[、,]?/, "");
+    if (tip) parts.push(`返すコツは、${tip}`);
+    if (replies.length) parts.push("下に返し方を3つ置いたぞ。長押しでコピーして使うがよい。");
+    return { text: parts.filter(Boolean).join("\n\n"), replies, choices };
+  }
+  return { text: [head, clean(o.insight)].filter(Boolean).join("\n\n"), replies: [], choices };
+}
 
 export async function senninReply(messages) {
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -267,7 +289,7 @@ export async function senninReply(messages) {
     body: JSON.stringify({
       model: MODEL,
       messages,
-      max_tokens: 900,
+      max_tokens: 1000,
       temperature: 0.7,
       response_format: { type: "json_schema", json_schema: { name: "sennin_reply", strict: true, schema: REPLY_SCHEMA } },
     }),
@@ -276,12 +298,7 @@ export async function senninReply(messages) {
   const j = await r.json();
   const raw = (j?.choices?.[0]?.message?.content || "").trim();
   try {
-    const o = JSON.parse(raw);
-    return {
-      text: String(o.text || "").trim(),
-      replies: (Array.isArray(o.replies) ? o.replies : []).map((s) => String(s || "").trim()).filter(Boolean).slice(0, 3),
-      choices: Array.isArray(o.choices) ? o.choices : [],
-    };
+    return composeReply(JSON.parse(raw));
   } catch {
     return { text: raw, replies: [], choices: [] };
   }
