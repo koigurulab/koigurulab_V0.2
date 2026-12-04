@@ -1,3 +1,4 @@
+import { modelFor, chatParams, openaiChat } from "./_openai.js";
 // pages/api/chat.js
 
 export default async function handler(req, res) {
@@ -51,7 +52,7 @@ export default async function handler(req, res) {
     }
 
     // --- 生成パラメータ
-    const MODEL = "gpt-4.1-mini";
+    const M = modelFor("CHAT");
     const MAX_TOKENS = clampedMaxTokens; // 呼び出し元が種別で制御（通常:900 / 深掘り:1500 / quickAck:450）
     const TEMPERATURE = 0.7;
     const TIMEOUT_MS = 120_000;
@@ -69,20 +70,11 @@ export default async function handler(req, res) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
-    const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: forwarded,
-        max_tokens: MAX_TOKENS,
-        temperature: TEMPERATURE,
-      }),
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timer));
+    const openaiRes = await openaiChat({
+      model: M.model,
+      messages: forwarded,
+      ...chatParams(M, { maxTokens: MAX_TOKENS, temperature: TEMPERATURE }),
+    }, { apiKey, signal: controller.signal }).finally(() => clearTimeout(timer));
 
     if (!openaiRes.ok) {
       const text = await openaiRes.text();

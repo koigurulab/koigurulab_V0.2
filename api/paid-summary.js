@@ -1,3 +1,7 @@
+import { modelFor, chatParams, openaiChat } from "./_openai.js";
+
+// 長い生成があるので上限を明示（Vercel の上限 300 秒）
+export const config = { maxDuration: 300 };
 // /api/paid-summary.js
 export default async function handler(req, res) {
   try {
@@ -43,6 +47,13 @@ export default async function handler(req, res) {
   D) 距離の詰め方が加速しやすい
   E) 失点を一発で取り返そうとする
   F) 不安を頭の中で反芻し続ける
+
+見立ての扱い（このサービスの核。必ず守る）：
+- 恋ぐるラボは、MBTIと独自の恋愛16タイプで二人を読み解く恋愛占い・相談サービス。profile の selfMBTI / selfLove（お主）と targetMBTI / targetLove（あの人）は、気持ちと二人の構図を読み解く主な手がかりとして、各章で名前を出して使う（「わからない」のものは使わない）。後段の本文はこの設計図しか見ないので、タイプ名と、そこから読める傾向をここに必ず書いておく。
+- タイプからの見立ては「仙人の見立て」として、占い師のように言い切ってよい。「タイプだけでは本心は分からない」「分類は本心の証明ではない」のような、タイプの使用を否定・相対化する文は書かない。
+- 会話の中で仙人（assistant）が述べた見立ては、そのまま引き継いで深める。「以前の会話では〜と説明があったが、確かめられていない」のように、仙人の発言を訂正・否定しない。
+- 捏造禁止は、出来事・発言・行動という事実についてのルール。気持ちの推察やタイプからの見立ては捏造に当たらない（ただし、起きていない出来事やセリフは作らない）。
+- 「〜とは言えない」「可能性も残る」のような断りは、各章で最小限にする。迷いを並べるより、仙人として温かく言い切る場面を作る。
 
 表現ルール（重要）：
 - すべて日本語。絵文字不要。
@@ -137,15 +148,10 @@ export default async function handler(req, res) {
       },
     };
 
-    const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        temperature: 0.4,
+    const M = modelFor("SUMMARY");
+    const openaiRes = await openaiChat({
+        model: M.model,
+        ...chatParams(M, { temperature: 0.4 }),
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           {
@@ -163,8 +169,7 @@ export default async function handler(req, res) {
             schema: SUMMARY_SCHEMA,
           },
         },
-      }),
-    });
+    }, { apiKey });
 
     if (!openaiRes.ok) {
       const text = await openaiRes.text();

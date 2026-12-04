@@ -1,3 +1,7 @@
+import { modelFor, chatParams, openaiChat } from "./_openai.js";
+
+// 長い生成があるので上限を明示（Vercel の上限 300 秒）
+export const config = { maxDuration: 300 };
 // /api/paid-tools.js
 // 付録ツール生成API（¥980/¥1,980/¥3,980）
 // summaryJson + tier を受け取り、LINEテンプレ・NGチェックリスト等の構造化JSONを返す
@@ -280,15 +284,10 @@ summaryJson:
 summaryJson:
 ` + JSON.stringify(summaryJson, null, 2) + reportPart;
 
-    const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        temperature: 0.4,
+    const M = modelFor("PAID_TOOLS");
+    const openaiRes = await openaiChat({
+        model: M.model,
+        ...chatParams(M, { temperature: 0.4 }),
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
@@ -301,8 +300,7 @@ summaryJson:
             schema,
           },
         },
-      }),
-    });
+    }, { apiKey });
 
     if (!openaiRes.ok) {
       const text = await openaiRes.text();

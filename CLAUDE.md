@@ -28,10 +28,11 @@ koigurulab_V0.2/
 ├── assets/
 │   └── senin_320.webp       # 仙人キャラクター画像（軽量版）
 └── api/
-    ├── chat.js              # チャット応答 API（gpt-4.1-mini）
-    ├── paid-summary.js      # レポート設計図 JSON 生成（gpt-4.1-mini, strict schema）
-    ├── paid-report.js       # 有料フルレポート生成（gpt-4.1, streaming）
-    ├── free-report-stream.js # 無料レポート生成（gpt-4.1, streaming）
+    ├── _openai.js           # 用途ごとのモデル設定とOpenAI呼び出し（_ で始まるのでAPIにはならない）
+    ├── chat.js              # チャット応答 API（gpt-6-luna）
+    ├── paid-summary.js      # レポート設計図 JSON 生成（gpt-6-luna, strict schema）
+    ├── paid-report.js       # 有料フルレポート生成（gpt-6-luna medium, streaming）
+    ├── free-report-stream.js # 無料レポート生成（gpt-6.1-terra, streaming）
     ├── create-checkout-session.js  # Stripe Checkout Session 作成
     ├── verify-paid.js       # Stripe 支払い検証
     └── dev-paid-report.js   # 開発用レポート生成（Edge Runtime）
@@ -45,7 +46,7 @@ koigurulab_V0.2/
 |---------|------|------|
 | **フロントエンド** | Vanilla HTML/CSS/JS | フレームワークなし、モバイルファースト |
 | **バックエンド** | Vercel Functions (Node.js) | api/ ディレクトリが Vercel にデプロイされる |
-| **LLM** | OpenAI API | gpt-4.1（レポート）/ gpt-4.1-mini（チャット・設計図） |
+| **LLM** | OpenAI API | 用途ごとに環境変数で差し替え（api/_openai.js）。既定：チャット・設計図・付録・有料レポート＝gpt-6-luna、無料レポート＝gpt-6.1-terra |
 | **決済** | Stripe Checkout (REST, SDK不使用) | 3プラン（STRIPE_PRICE_ID_980 / _1980 / _3980。¥480のSTRIPE_PRICE_IDは旧画面用に残置）、一回払い。プランは支払額→metadata.tierの順で判定。知らないtierは400 |
 | **アナリティクス** | GA4 (`G-PMRW6LK7YG`) | カスタムイベント多数 |
 | **データ永続化** | ブラウザ localStorage のみ | サーバー側 DB なし（重大な制約） |
@@ -68,7 +69,11 @@ LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任�
 LINE_REPLY_MODEL / LINE_REPLY_EFFORT     # LINE仙人の返事（任意。既定 gpt-6-luna / low）
 LINE_READ_MODEL / LINE_READ_EFFORT       # LINE仙人の読み解き（任意。既定 gpt-6.1-terra / low）
 LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT # LINE仙人の記憶の要約（任意。既定 gpt-6-luna / none）
-FREE_REPORT_MODEL       # 無料レポート用モデル（デフォルト: gpt-4.1）
+CHAT_MODEL / CHAT_EFFORT                 # Web版のチャット（任意。既定 gpt-6-luna / low）
+SUMMARY_MODEL / SUMMARY_EFFORT           # レポートの設計図（任意。既定 gpt-6-luna / low）
+FREE_REPORT_MODEL / FREE_REPORT_EFFORT   # 無料レポート（任意。既定 gpt-6.1-terra / none）
+PAID_REPORT_MODEL / PAID_REPORT_EFFORT   # 有料レポートの本文（任意。既定 gpt-6-luna / medium）
+PAID_TOOLS_MODEL / PAID_TOOLS_EFFORT     # 有料レポートの付録（任意。既定 gpt-6-luna / low）
 ```
 
 ---
@@ -158,17 +163,17 @@ MBTI/Love16 選択時に **quickAcknowledge()** が LLM を呼び、占い風に
 ```
 profile + history
   ↓
-/api/paid-summary（gpt-4.1-mini, temp=0.4, JSON Schema strict）
+/api/paid-summary（gpt-6-luna low, JSON Schema strict）
   → summaryJson = {
       title, opening_current_position,
       fortune_traits[5],   // 固定3 + 可変2
       chapter1〜7, ending_last_words
     }
   ↓
-/api/paid-report（gpt-4.1, temp=0.7, streaming）
+/api/paid-report（gpt-6-luna medium, streaming）
   → 10,000〜13,000 字のフルレポート
 
-/api/free-report-stream（gpt-4.1, temp=0.7, streaming）
+/api/free-report-stream（gpt-6.1-terra none, streaming）
   → 3,000〜4,000 字の無料レポート（2/5 のクセのみ公開）
 ```
 
@@ -466,7 +471,15 @@ IAP:            expo-in-app-purchases
 
 ## 12. 注意事項・既知の問題
 
-0. **gpt-4.1 / gpt-4.1-mini はAPIで2027/1/14に提供終了**: LINEの仙人は gpt-6 系に移行済み（2026/12/4）。Web版（chat.js / paid-summary.js / paid-report.js / free-report-stream.js / paid-tools.js）と占いばあやはまだ gpt-4.1 系。期限までに移す（モデルを環境変数にして、レポートの質を比べてから切り替える）
+0. **gpt-4.1 / gpt-4.1-mini / gpt-4o-mini はAPIで2027/1/14に提供終了**: LINEの仙人（2026/12/4）、Web版と占いばあや（2026/12/5）は gpt-6 系に移行済み。ばあやは FORTUNE_FREE_MODEL / FORTUNE_PAID_MODEL（と _EFFORT）で差し替え可（既定：無料 gpt-6-luna low、有料 gpt-6-luna medium）
+0. **Web版のモデルの決め方（2026/12/5、架空の相談で gpt-4.1 系と比較）**:
+   - チャット：luna low は 4.1-mini と同等以上で、2倍速く1/4の費用
+   - 設計図：GPT-6 は指示がないとMBTI・恋愛16タイプを使わず、仙人の見立てを訂正までした。プロンプトに「見立ての扱い」を明記して解決。luna low で45秒（4.1-miniは81秒）
+   - 無料レポート：terra が一番なめらか（約3円・60秒、ストリーミングなので待ち時間は最初の1.5秒）
+   - 有料レポート：terra は1万字超で約5分かかり、関数の上限300秒を超えるので不採用。luna medium は文字数を守り、92秒・約1円（4.1は約13円）。書き出しまで約11秒
+   - 付録：luna low（42秒・約0.7円）。terra は112秒で一部空欄
+   - 1人の購入までの原価：約22円 → 約6円
+   - GPT-6 は推論レベル none 以外だと max_completion_tokens に推論分が含まれる。temperature は渡せない（_openai.js の chatParams が自動で切り替える）
 0. **有料APIに決済確認がない**: /api/paid-report と /api/paid-tools は summaryJson さえあれば誰でも呼べる（決済後ページ側はStripeで検証済み）。必要ならAPI側でもsession_idを検証する
 0. **プライバシーポリシー・特商法表記が未掲載**: 相談内容（悩み・心の状態）を /api/log 経由でGoogleスプレッドシートに保存している
 

@@ -1,3 +1,7 @@
+import { modelFor, chatParams, openaiChat } from "./_openai.js";
+
+// 長い生成があるので上限を明示（Vercel の上限 300 秒）
+export const config = { maxDuration: 300 };
 // /api/free-report-stream.js
 export default async function handler(req, res) {
   try {
@@ -18,8 +22,8 @@ export default async function handler(req, res) {
     res.setHeader("Connection", "keep-alive");
     if (res.flushHeaders) res.flushHeaders();
 
-    // Free側のモデル（まずは mini 推奨。必要なら gpt-4.1 に上げる）
-    const model = (process.env.FREE_REPORT_MODEL || "gpt-4.1").trim();
+    // モデルは FREE_REPORT_MODEL / FREE_REPORT_EFFORT で差し替えられる（api/_openai.js）
+    const M = modelFor("FREE_REPORT");
 
   
 
@@ -95,22 +99,15 @@ D) しんどさの正体（1〜2文）：このクセが長引かせる理由を
 出力はテキストのみ。
 `.trim();
 
-    const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.7,
-        stream: true,
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: JSON.stringify(summaryJson, null, 2) },
-        ],
-      }),
-    });
+    const openaiRes = await openaiChat({
+      model: M.model,
+      ...chatParams(M, { temperature: 0.7 }),
+      stream: true,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: JSON.stringify(summaryJson, null, 2) },
+      ],
+    }, { apiKey });
 
     if (!openaiRes.ok || !openaiRes.body) {
       const text = await openaiRes.text();
