@@ -20,7 +20,7 @@ const HISTORY_KEEP = 10;            // そのまま渡す直近の発言数
 const HISTORY_MAX = 16;             // これを超えたら古い分を要約に回す
 const STATE_TTL = 60 * 60 * 24 * 180; // 180日使われなければ消す
 const MODEL = "gpt-4.1-mini";        // 要約など
-const REPLY_MODEL = (process.env.LINE_REPLY_MODEL || "gpt-4.1-mini").trim(); // 仙人の返事
+const REPLY_MODEL = (process.env.LINE_REPLY_MODEL || "gpt-4.1").trim(); // 仙人の返事（miniでは共感と質問の質が足りなかった。1返信あたり約2円）
 
 const OA_NAME = "恋愛仙人";
 
