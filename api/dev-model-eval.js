@@ -1,5 +1,6 @@
 // 一時的なモデル比較用（プレビューだけで動く）。マージ前に削除する
-import { buildSystem, turnNote, chatParams, composeReply, TALK_SCHEMA, READ_SCHEMA } from "./line-webhook.js";
+import { buildSystem, turnNote, chatParams, chatCompletion, composeReply, TALK_SCHEMA, READ_SCHEMA, READ_IMAGE_PROMPT } from "./line-webhook.js";
+import { EVAL_IMG } from "./_eval-img.js";
 
 // Standard の料金（USD / 1M tokens）。2026/12 時点の公開情報
 const PRICE = {
@@ -37,6 +38,8 @@ const SCENARIOS = [
     ], user: "やっぱ俺はもうモテないのかな", firstOfDay: false },
   { id: "読み解き（貼り付け）", state: A, history: [], user: "先輩から今こんなLINE来た\n「ごめん今週ほんとバタバタしてて！落ち着いたらまたご飯行こ〜」", firstOfDay: false, read: true },
 ];
+const IMAGE_SCENARIO = { id: "読み解き（スクショ）", state: {}, history: [], firstOfDay: true, read: true,
+  user: [{ type: "text", text: READ_IMAGE_PROMPT }, { type: "image_url", image_url: { url: EVAL_IMG, detail: "high" } }] };
 
 async function runOne(model, effort, sc) {
   const read = !!sc.read;
@@ -53,15 +56,10 @@ async function runOne(model, effort, sc) {
     response_format: { type: "json_schema", json_schema: { name: read ? "sennin_read" : "sennin_talk", strict: true, schema: read ? READ_SCHEMA : TALK_SCHEMA } },
   };
   const t0 = Date.now();
-  const r = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${(process.env.OPENAI_API_KEY || "").trim()}` },
-    body: JSON.stringify(body),
-  });
+  let j;
+  try { j = await chatCompletion(body); }
+  catch (e) { return { scenario: sc.id, ms: Date.now() - t0, error: String(e).slice(0, 400) }; }
   const ms = Date.now() - t0;
-  const text = await r.text();
-  if (!r.ok) return { scenario: sc.id, ms, error: `${r.status} ${text.slice(0, 400)}` };
-  const j = JSON.parse(text);
   const u = j.usage || {};
   const cached = u.prompt_tokens_details?.cached_tokens || 0;
   const reasoning = u.completion_tokens_details?.reasoning_tokens || 0;
@@ -84,6 +82,7 @@ export default async function handler(req, res) {
   if (req.query?.list) return res.status(200).json({ configs: CONFIGS, scenarios: SCENARIOS.map(s => s.id) });
   if (!(i >= 0 && i < CONFIGS.length)) return res.status(400).json({ error: "config" });
   const [model, effort] = CONFIGS[i];
-  const results = await Promise.all(SCENARIOS.map((sc) => runOne(model, effort, sc).catch((e) => ({ scenario: sc.id, error: String(e).slice(0, 300) }))));
+  const list = req.query?.only === "image" ? [IMAGE_SCENARIO] : SCENARIOS;
+  const results = await Promise.all(list.map((sc) => runOne(model, effort, sc).catch((e) => ({ scenario: sc.id, error: String(e).slice(0, 300) }))));
   return res.status(200).json({ model, effort: effort || "(なし)", results });
 }

@@ -20,24 +20,49 @@ const HISTORY_KEEP = 10;            // そのまま渡す直近の発言数
 const HISTORY_MAX = 16;             // これを超えたら古い分を要約に回す
 const STATE_TTL = 60 * 60 * 24 * 180; // 180日使われなければ消す
 // モデルは環境変数で差し替えられる（gpt-4.1 / gpt-4.1-mini は2027/1/14にAPIで提供終了）
-//   LINE_REPLY_MODEL   … 仙人の返事
-//   LINE_REPLY_EFFORT  … 返事の推論レベル（none / low / medium / high / xhigh / max。推論モデルのみ）
-//   LINE_SUMMARY_MODEL … 古い発言の要約
-const REPLY_MODEL = (process.env.LINE_REPLY_MODEL || "gpt-4.1").trim();
-const REPLY_EFFORT = (process.env.LINE_REPLY_EFFORT || "").trim();
-const SUMMARY_MODEL = (process.env.LINE_SUMMARY_MODEL || "gpt-4.1-mini").trim();
-const SUMMARY_EFFORT = (process.env.LINE_SUMMARY_EFFORT || "").trim();
+//   LINE_REPLY_MODEL / LINE_REPLY_EFFORT     … 仙人の返事（既定 gpt-6-luna / low）
+//   LINE_READ_MODEL / LINE_READ_EFFORT       … 読み解き（スクショ・貼り付け）。未設定なら返事と同じ
+//   LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT … 古い発言の要約（既定 gpt-6-luna / none）
+//   推論レベル：none / low / medium / high / xhigh / max（推論モデルのみ。モデルにより使える値が違う）
+const envv = (k, d) => (process.env[k] || "").trim() || d;
+const REPLY_MODEL = envv("LINE_REPLY_MODEL", "gpt-6-luna");
+const REPLY_EFFORT = envv("LINE_REPLY_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(REPLY_MODEL) ? "low" : "");
+const READ_MODEL = envv("LINE_READ_MODEL", REPLY_MODEL);
+const READ_EFFORT = envv("LINE_READ_EFFORT", READ_MODEL === REPLY_MODEL ? REPLY_EFFORT : /^(gpt-5|gpt-6|o\d)/.test(READ_MODEL) ? "low" : "");
+const SUMMARY_MODEL = envv("LINE_SUMMARY_MODEL", "gpt-6-luna");
+const SUMMARY_EFFORT = envv("LINE_SUMMARY_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(SUMMARY_MODEL) ? "none" : "");
 
 // モデルごとにChat Completionsへ渡すパラメータを変える
 //   推論モデル（gpt-5 / gpt-6 / o系）：max_completion_tokens（推論の分も含む）と reasoning_effort。temperature は渡さない
 //   それ以外（gpt-4.1 など）：max_tokens と temperature
+const REASONING_RE = /^(gpt-5|gpt-6|o\d)/;
+const REASONING_ROOM = 4000; // 推論に使ってよい分（推論レベルが none 以外の時に足す）
 export function chatParams(model, effort, maxOut) {
-  if (/^(gpt-5|gpt-6|o\d)/.test(model)) {
-    const p = { max_completion_tokens: !effort || effort === "none" ? maxOut : maxOut + 4000 };
+  if (REASONING_RE.test(model)) {
+    const p = { max_completion_tokens: !effort || effort === "none" ? maxOut : maxOut + REASONING_ROOM };
     if (effort) p.reasoning_effort = effort;
     return p;
   }
   return { max_tokens: maxOut, temperature: 0.7 };
+}
+
+// Chat Completions を呼ぶ。推論レベルがそのモデルで使えない時（例：gpt-6.2-sol は none 不可）は、low にして1回だけやり直す
+export async function chatCompletion(body) {
+  const call = (b) => fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
+    body: JSON.stringify(b),
+  });
+  let r = await call(body);
+  if (r.status === 400 && body.reasoning_effort && body.reasoning_effort !== "low") {
+    const t = await r.text();
+    if (!/reasoning/i.test(t)) throw new Error("openai 400 " + t.slice(0, 300));
+    console.warn("[LINE] reasoning_effort not supported, retry with low", body.model, body.reasoning_effort);
+    const extra = body.reasoning_effort === "none" ? REASONING_ROOM : 0;
+    r = await call({ ...body, reasoning_effort: "low", max_completion_tokens: (body.max_completion_tokens || 1000) + extra });
+  }
+  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
+  return r.json();
 }
 
 const OA_NAME = "恋愛仙人";
@@ -182,7 +207,7 @@ const READ_ASK_REPLY =
   "脈の温度と、あの人の心の声、それにすぐ使える返し方を3つ考えるからのう。\n\n" +
   "※画像は読み解きに使うだけで、保存はせんぞ。";
 
-const READ_IMAGE_PROMPT = "（あの人とのトーク画面のスクショを送る。読み解いてくれ）";
+export const READ_IMAGE_PROMPT = "（あの人とのトーク画面のスクショを送る。読み解いてくれ）";
 
 const CRISIS_REPLY =
   "話してくれて、ありがとう。そこまでしんどい気持ちを、ひとりで抱えておったんじゃな。\n\n" +
@@ -302,13 +327,7 @@ export function turnNote({ read, firstOfDay }) {
 }
 
 async function openai(messages, maxTokens) {
-  const r = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
-    body: JSON.stringify({ model: SUMMARY_MODEL, messages, ...chatParams(SUMMARY_MODEL, SUMMARY_EFFORT, maxTokens) }),
-  });
-  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
-  const j = await r.json();
+  const j = await chatCompletion({ model: SUMMARY_MODEL, messages, ...chatParams(SUMMARY_MODEL, SUMMARY_EFFORT, maxTokens) });
   return (j?.choices?.[0]?.message?.content || "").trim();
 }
 
@@ -364,23 +383,17 @@ export function composeReply(o, { read = false, allowAtte = true } = {}) {
 
 export async function senninReply(messages, opts = {}) {
   const read = !!opts.read;
-  const model = opts.model || REPLY_MODEL;
-  const effort = opts.effort ?? REPLY_EFFORT;
-  const r = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
-    body: JSON.stringify({
-      model,
-      messages,
-      ...chatParams(model, effort, 1000),
-      response_format: {
-        type: "json_schema",
-        json_schema: { name: read ? "sennin_read" : "sennin_talk", strict: true, schema: read ? READ_SCHEMA : TALK_SCHEMA },
-      },
-    }),
+  const model = opts.model || (read ? READ_MODEL : REPLY_MODEL);
+  const effort = opts.effort ?? (read ? READ_EFFORT : REPLY_EFFORT);
+  const j = await chatCompletion({
+    model,
+    messages,
+    ...chatParams(model, effort, 1000),
+    response_format: {
+      type: "json_schema",
+      json_schema: { name: read ? "sennin_read" : "sennin_talk", strict: true, schema: read ? READ_SCHEMA : TALK_SCHEMA },
+    },
   });
-  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
-  const j = await r.json();
   const raw = (j?.choices?.[0]?.message?.content || "").trim();
   try {
     return composeReply(JSON.parse(raw), opts);
