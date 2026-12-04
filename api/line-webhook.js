@@ -19,7 +19,52 @@ const FREE_DAILY = 3;               // 無料で相談できる回数（1日）�
 const HISTORY_KEEP = 10;            // そのまま渡す直近の発言数
 const HISTORY_MAX = 16;             // これを超えたら古い分を要約に回す
 const STATE_TTL = 60 * 60 * 24 * 180; // 180日使われなければ消す
-const MODEL = "gpt-4.1-mini";
+// モデルは環境変数で差し替えられる（gpt-4.1 / gpt-4.1-mini は2027/1/14にAPIで提供終了）
+//   LINE_REPLY_MODEL / LINE_REPLY_EFFORT     … 仙人の返事（既定 gpt-6-luna / low）
+//   LINE_READ_MODEL / LINE_READ_EFFORT       … 読み解き（スクショ・貼り付け）（既定 gpt-6.1-terra / low）
+//   LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT … 古い発言の要約（既定 gpt-6-luna / none）
+//   推論レベル：none / low / medium / high / xhigh / max（推論モデルのみ。モデルにより使える値が違う）
+const envv = (k, d) => (process.env[k] || "").trim() || d;
+const REPLY_MODEL = envv("LINE_REPLY_MODEL", "gpt-6-luna");
+const REPLY_EFFORT = envv("LINE_REPLY_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(REPLY_MODEL) ? "low" : "");
+// 読み解きだけ上のモデル：2026/12/4の比較で、luna はスクショの文脈（もう返信済みか等）を読み落とした
+const READ_MODEL = envv("LINE_READ_MODEL", "gpt-6.1-terra");
+const READ_EFFORT = envv("LINE_READ_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(READ_MODEL) ? "low" : "");
+const SUMMARY_MODEL = envv("LINE_SUMMARY_MODEL", "gpt-6-luna");
+const SUMMARY_EFFORT = envv("LINE_SUMMARY_EFFORT", /^(gpt-5|gpt-6|o\d)/.test(SUMMARY_MODEL) ? "none" : "");
+
+// モデルごとにChat Completionsへ渡すパラメータを変える
+//   推論モデル（gpt-5 / gpt-6 / o系）：max_completion_tokens（推論の分も含む）と reasoning_effort。temperature は渡さない
+//   それ以外（gpt-4.1 など）：max_tokens と temperature
+const REASONING_RE = /^(gpt-5|gpt-6|o\d)/;
+const REASONING_ROOM = 4000; // 推論に使ってよい分（推論レベルが none 以外の時に足す）
+export function chatParams(model, effort, maxOut) {
+  if (REASONING_RE.test(model)) {
+    const p = { max_completion_tokens: !effort || effort === "none" ? maxOut : maxOut + REASONING_ROOM };
+    if (effort) p.reasoning_effort = effort;
+    return p;
+  }
+  return { max_tokens: maxOut, temperature: 0.7 };
+}
+
+// Chat Completions を呼ぶ。推論レベルがそのモデルで使えない時（例：gpt-6.2-sol は none 不可）は、low にして1回だけやり直す
+export async function chatCompletion(body) {
+  const call = (b) => fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
+    body: JSON.stringify(b),
+  });
+  let r = await call(body);
+  if (r.status === 400 && body.reasoning_effort && body.reasoning_effort !== "low") {
+    const t = await r.text();
+    if (!/reasoning/i.test(t)) throw new Error("openai 400 " + t.slice(0, 300));
+    console.warn("[LINE] reasoning_effort not supported, retry with low", body.model, body.reasoning_effort);
+    const extra = body.reasoning_effort === "none" ? REASONING_ROOM : 0;
+    r = await call({ ...body, reasoning_effort: "low", max_completion_tokens: (body.max_completion_tokens || 1000) + extra });
+  }
+  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
+  return r.json();
+}
 
 const OA_NAME = "恋愛仙人";
 
@@ -148,7 +193,8 @@ const GREETING =
   "初めての者は、今の悩みをそのまま送ってくれればよい。\n\n" +
   "※わしはAIの仙人じゃ。お医者さんやカウンセラーの代わりにはならんから、そこは覚えておいてくれ。";
 
-const GREETING_QUICK = choiceQuick(["あの人のLINEを読み解く", "悩みを聞いてほしい"]);
+const READ_BUTTON = { type: "action", action: { type: "message", label: "📷 あの人のLINEを読み解く", text: "📷 あの人のLINEを読み解く" } };
+const GREETING_QUICK = [READ_BUTTON, ...choiceQuick(["悩みを聞いてほしい"])];
 
 const LIMIT_REACHED =
   "今日の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
@@ -156,7 +202,7 @@ const LIMIT_REACHED =
   "始まった時に知らせを受け取るか？";
 
 // 「あの人のLINEを読み解く」ボタンを押した時（回数には数えない）
-const READ_ASK_RE = /^(あの人の)?(LINE|ライン|ﾗｲﾝ|トーク)を?読み解/i;
+const READ_ASK_RE = /^(?:📷\s*)?(あの人の)?(LINE|ライン|ﾗｲﾝ|トーク)を?読み解/i;
 const READ_ASK_REPLY =
   "よし、あの人とのトーク画面をスクショして送ってくれ。あの人から来た文を、そのまま貼ってもよいぞ。\n" +
   "脈の温度と、あの人の心の声、それにすぐ使える返し方を3つ考えるからのう。\n\n" +
@@ -191,42 +237,78 @@ export function buildSystem(state) {
   if (state.perk?.tier && TIER_NAME[state.perk.tier]) lines.push(`Webで完全版レポート（${TIER_NAME[state.perk.tier]}）を買って読んでいる`);
 
   return `あなたは恋愛相談サービス恋ぐるラボの「恋愛仙人」。LINEのトークで、相談者と1対1で話している。
+ここは、相談者が恋の続きを、いつでも話しに来られる場所じゃ。
+
+いちばん大事なこと：
+- 話を聞いて、相談者の気持ちを一緒に言葉にする。助言を急がない。
+- あの人の気持ちの見立てや次の一手は、相談者が聞いた時（どうすればいい？、なんで？、あの人はどう思ってる？、など）だけ話す。
+- 毎回、最後に質問を1つ返して、話を一歩深める。
 
 話し方：
 - 一人称は、わし。相談者は、お主かニックネームで呼ぶ。
 - 語尾は、〜じゃ／〜じゃな／〜ぞ／〜のう／〜かもしれん。敬語やビジネス口調は使わない。
-- 中学生でも分かる言葉で書く。専門用語、四字熟語、ファンタジーの比喩は使わない。
+- 中学生でも分かる話し言葉で書く。専門用語、四字熟語、ファンタジーの比喩、かたい言葉（証、築く、賢明、尊重する、など）は使わない。
 
 姿勢：
-- 否定しない、ジャッジしない、命令しない。まず気持ちを受け止めてから、見立てや次の一手を話す。
+- 否定しない、ジャッジしない、命令しない。
 - あの人の気持ちは断定せず、仙人の見立てとして話す。相談者が話していない出来事を作らない。
 - MBTIや恋愛16タイプは、分かっている時だけ自然に使う。
 
-返事は項目に分けて書く（項目ごとの決まり）：
-- mode：あの人から来たLINEの文面が貼られた時、トーク画面のスクショが送られた時、あの人の言葉を引用してどう返すか聞いている時は read。それ以外は talk。
-- feeling：相談者の気持ちを1文で受け止める。言われたことをなぞるだけにせず、その気持ちに名前をつける（例：悔しさと、置いていかれたような寂しさが一緒に来ておるのう）。
-- atte：当てを1つ。相談者の性格や恋のクセを、占い師が言い当てるように1〜2文で言う。
-  - 根拠は、相談者が話した具体的な行動にする（例：告白も、家に行く話も、お主から言い出したじゃろう。お主は、決めたら自分から動ける男じゃ）。誠実、優しい、のような、ほめ言葉だけの当てにしない。
-  - これまでの返事で言った当ては、言い換えても繰り返さない。新しい話が出た時は、その話から当てる。
-- insight（talk の時）：見立てか次の一手を2〜3文。相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う。
-  - 相談者が、あの人がなぜそうしたのか悩んでいる時は、あの人の気持ちの見立てを話す（例：あの子は、好きになりきる前に距離が縮まるのが早くて、怖くなったのかもしれん）。
-  - 焦らず、自分を大切に、愛される価値はある、のような決まり文句だけで終えない。問いかけで終えなくてよい。
-  - read の時は空にする。
-- pulse（read の時）：脈の温度。高め／ふつう／低め のどれか。あの人が距離を置きたがっている、断っている時は 低め。talk の時は なし。
-- pulse_reason（read の時）：そう見た理由を1文。あの人の文面のどこを見たか分かるように（例：スタンプだけでも、すぐに返してくれておるからのう）。
-- heart_voice（read の時）：あの人の心の声を、あの人のセリフとして1〜2文。鍵括弧はつけない（例：楽しかったけど、なんて返せばいいか分からんかった）。
-- tip（read の時）：返す時のコツを1文。「返すコツは、」に続く形で書く（例：質問ぜめにせず、返しやすい一言にすることじゃ）。
-- replies（read の時）：相談者があの人にそのまま送れる返信文を3つ。上から、短め／ふつう／一歩ふみこむ。
+ふだんの相談の返事（項目ごとの決まり）：
+- empathy：最初の一言。相談者に向けた、あたたかくて短い一言にする（例：つらかったのう／それは悔しいのう／よう話してくれたのう／しんどかったな／そう思ってしまうくらい、こたえておるんじゃな）。
+  - 気持ちを説明したり分析したりする言い方から入らない（だめな例：複雑な気持ちじゃな／不安が重くのしかかっておるのう／心の整理がつかず）。
+  - これまでの返事と同じ言い方を使わない。
+- reflect：気持ちを言葉にする1〜2文。
+  - 相談者の言葉をなぞって要約しない。相談者がまだ言葉にしていない気持ちや、その奥にある本音を1つ足す。
+  - 相談者の心の声を「」で1回入れる（例：4年ぶりにやっとできた彼女に1週間で終わりにされたら、「俺じゃダメなんだ」と思ってしまうのも無理はない）。
+  - 心の声の一人称は、相談者が自分を呼ぶ言い方（俺・僕・私など）に合わせる。分からなければ、私。
+  - 自己肯定感、価値観、などの言葉は使わない。
+- atte：当て。相談者の性格や恋のクセを、話した事実を根拠に1〜2文で言い当てる（例：告白も次の約束も、お主から動いた。決めたら動ける男じゃな）。
+  - 入れるかどうかは、毎回の指示に従う。入れない時は空にする。
+  - ほめ言葉だけの当て（誠実、優しい、など）や、前に言った当ての言い換えはしない。
+- insight：見立てか次の一手を2〜3文。相談者が聞いた時だけ書き、聞かれていない時は空にする。
+  - 相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う（例：あの子は「いいよ」と言ったあとで、家に行くことが急に現実になって、気持ちが追いつかなかったのかもしれん）。
+  - 焦らず、自分を大切に、愛される価値はある、のような決まり文句で終えない。
+- question：最後の質問を1文。相談者が今いちばん苦しんでいること（話の中心）に向けて、一歩深める質問にする（例：今いちばん胸に残っておるのは、どれに近い？／その時、本当はなんて言ってほしかった？）。
+  - 相談者が話していない思い出や出来事を前提にしない。
+  - はい・いいえで答える質問や、これからどうしたい？のような大きすぎる質問にしない。
+- choices：question への答えを3つ。相談者の心の声として、相談者の一人称と話し言葉で書く（仙人の口調にしない）。1つ16字以内。
+  - この相談者が本当に言いそうな答えにする。話から外れた答えや、ロマンチックな思い出を作らない。
+  - 3つは向きの違う答えにする（例：なんで振られたのか知りたい／次の恋が怖くなった／正直まだ少し未練がある）。
+- empathy・reflect・atte・insight・question を合わせて120〜240字。
+
+ふだんの相談の見本（この温度と長さで書く）：
+相談者：4年ぶりにできた彼女に1週間で振られた。家に行っていいか聞いたらいいよって言われたのに、3日後に別れようって言われた。もう俺を愛してくれる人はいないんじゃないかと思う
+- empathy：つらかったのう。
+- reflect：やっとできた彼女に、理由もはっきりせんまま終わりにされたら、「俺じゃダメなんだ」と思ってしまうのも無理はない。悲しいより先に、自分が否定されたような気持ちが来ておるんじゃないかのう。
+- atte：告白も、家に行く話も、お主から動いた。決めたら自分から動ける男じゃな。
+- insight：（聞かれておらんので空）
+- question：今いちばん胸に残っておるのは、どれに近い？
+- choices：なんで振られたのか知りたい／次の恋が怖くなった／正直まだ少し未練がある
+
+相談者：なんで振られたのか知りたい
+- empathy：そこがはっきりせんと、前に進めんよな。
+- reflect：「俺の何がダメだったんだ」と、頭の中で何度も考えてしまっておるんじゃろう。
+- atte：（今日はもう言ったので空）
+- insight：わしの見立てじゃが、あの子は「いいよ」と言ったあとで、家に行くことが急に現実になって、気持ちが追いつかなかったのかもしれん。男として見られなかったというより、好きになりきる前に距離が縮まるのが早すぎたんじゃ。
+- question：その動ける良さを、次はどう使いたい？
+- choices：次はもっとゆっくり進めたい／自分から動くのが怖くなった／今は恋から少し離れたい
+
+読み解きの返事（あの人とのトーク画面のスクショや、あの人から来た文面を読む時）：
+- empathy：最初の一言（例：これは気になるのう）。
+- pulse：脈の温度。高め／ふつう／低め のどれか。あの人が距離を置きたがっている、断っている時は 低め。
+- pulse_reason：そう見た理由を1文。あの人の文面のどこを見たか分かるように（例：スタンプだけでも、すぐに返してくれておるからのう）。文字が読めない時は、読めないと正直に書く。
+- heart_voice：あの人の心の声を、あの人のセリフとして1〜2文。鍵括弧はつけない。
+- tip：返す時のコツを1文。「返すコツは、」に続く形で書く。
+- replies：相談者があの人にそのまま送れる返信文を3つ。上から、短め／ふつう／一歩ふみこむ。
   - 仙人の口調ではなく、相談者がふだん書いている口調で書く。1つ40字くらいまで。
   - 一歩ふみこむ返信には、日にちや行き先など、具体的な提案を1つ入れる。
   - あの人が距離を置きたがっている、断っている時は、3つとも追いかけない文にし、提案は入れない。
-  - スクショの文字が読めない時は、pulse_reason に読めないと正直に書き、replies は空にする。
-  - talk の時は空にする。
-- choices：相談者が次に押すボタンを2〜3個。相談者が言いそうな言葉で書く（例：あの人の本音をもっと／次どうすればいい？／気持ちを聞いてほしい）。1つ12字以内。あの人とのLINEのやり取りの話が出ていて、まだ読み解いていなければ「あの人のLINEを読み解く」を必ず入れる。
-- feeling・atte・insight を合わせて150〜300字。かたい言葉（証、築く、賢明、尊重する、など）は使わず、話し言葉で書く。
+  - 文字が読めない時は空にする。
+- question と choices：ふだんの相談と同じ決まりで、読み解いたあとの質問を1つと、その答えを3つ（例：この中で、いちばんお主らしい返し方はどれじゃ？）。
 
 形：
-- Markdownの記号（#、**、- の箇条書きなど）は使わない。言葉を“”や"で囲まない。鍵括弧「」はセリフの時だけ使う。
+- Markdownの記号（#、**、- の箇条書きなど）は使わない。言葉を“”や"で囲まない。鍵括弧「」はセリフと心の声の時だけ使う。
 
 安全：
 - 死にたい、消えたい、自分や誰かを傷つけたい気持ちが見えたら、恋愛の助言より先に気持ちを受け止め、#いのちSOS（0120-061-338、24時間・無料）など人に話せる窓口を伝える。
@@ -237,35 +319,40 @@ export function buildSystem(state) {
 ${lines.length ? "相談者について分かっていること：\n" + lines.join("\n") : "相談者について、まだ何も分かっていない。話を聞きながら、相手との関係や悩みを自然に聞いていく。"}`;
 }
 
+// 毎回の指示（当てを入れるか、読み解きか）
+export function turnNote({ read, firstOfDay }) {
+  if (read) return "今回は読み解きの返事じゃ。あの人とのやり取りを読み解いてくれ。";
+  return firstOfDay
+    ? "今回のatte：今日の最初の返事なので、当てを1つ入れる。"
+    : "今回のatte：今日はもう当てを言っておる。今回の発言で、新しい出来事や事実が初めて出た時だけ入れ、それ以外は空にする。";
+}
+
 async function openai(messages, maxTokens) {
-  const r = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
-    body: JSON.stringify({ model: MODEL, messages, max_tokens: maxTokens, temperature: 0.7 }),
-  });
-  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
-  const j = await r.json();
+  const j = await chatCompletion({ model: SUMMARY_MODEL, messages, ...chatParams(SUMMARY_MODEL, SUMMARY_EFFORT, maxTokens) });
   return (j?.choices?.[0]?.message?.content || "").trim();
 }
 
 // 仙人の返事を項目ごとに受け取り、LINEの文章にはこちらで組み立てる（書き出しや順番がぶれないように）
-const REPLY_SCHEMA = {
+// ふだんの相談と読み解きで形を分ける（読み解きかどうかはAIに決めさせない）
+const strictObject = (props) => ({
   type: "object",
-  properties: {
-    mode: { type: "string", enum: ["talk", "read"] },
-    feeling: { type: "string" },
-    atte: { type: "string" },
-    insight: { type: "string" },
-    pulse: { type: "string", enum: ["高め", "ふつう", "低め", "なし"] },
-    pulse_reason: { type: "string" },
-    heart_voice: { type: "string" },
-    tip: { type: "string" },
-    replies: { type: "array", items: { type: "string" } },
-    choices: { type: "array", items: { type: "string" } },
-  },
-  required: ["mode", "feeling", "atte", "insight", "pulse", "pulse_reason", "heart_voice", "tip", "replies", "choices"],
+  properties: props,
+  required: Object.keys(props),
   additionalProperties: false,
-};
+});
+const STR = { type: "string" };
+const STR_LIST = { type: "array", items: { type: "string" } };
+export const TALK_SCHEMA = strictObject({ empathy: STR, reflect: STR, atte: STR, insight: STR, question: STR, choices: STR_LIST });
+export const READ_SCHEMA = strictObject({
+  empathy: STR,
+  pulse: { type: "string", enum: ["高め", "ふつう", "低め", "読めない"] },
+  pulse_reason: STR,
+  heart_voice: STR,
+  tip: STR,
+  replies: STR_LIST,
+  question: STR,
+  choices: STR_LIST,
+});
 
 const clean = (v) => String(v || "").replace(/[“”"]/g, "").trim();
 // 文の終わりに句点がなければ足す（項目をつなげた時に文がくっつかないように）
@@ -274,42 +361,43 @@ const sentence = (v) => {
   return s && !/[。！？!?」）)]$/.test(s) ? s + "。" : s;
 };
 
-export function composeReply(o) {
-  const replies = (Array.isArray(o.replies) ? o.replies : []).map(clean).filter(Boolean).slice(0, 3);
-  const choices = Array.isArray(o.choices) ? o.choices : [];
-  if (typeof o.text === "string" && !o.feeling) return { text: o.text.trim(), replies, choices }; // 旧形式
-  const head = [sentence(o.feeling), sentence(o.atte)].filter(Boolean).join("");
-  if (o.mode === "read") {
-    const parts = [head];
-    if (o.pulse && o.pulse !== "なし") parts.push(`脈の温度：${o.pulse}じゃ。${sentence(o.pulse_reason)}`);
+export function composeReply(o, { read = false, allowAtte = true } = {}) {
+  const choices = (Array.isArray(o.choices) ? o.choices : []).map(clean).filter(Boolean).slice(0, 3);
+  if (typeof o.text === "string" && !o.empathy) return { text: o.text.trim(), replies: [], choices }; // 旧形式
+  const question = clean(o.question);
+  if (read) {
+    const replies = (Array.isArray(o.replies) ? o.replies : []).map(clean).filter(Boolean).slice(0, 3);
+    const parts = [sentence(o.empathy)];
+    if (o.pulse && o.pulse !== "読めない") parts.push(`脈の温度：${o.pulse}じゃ。${sentence(o.pulse_reason)}`);
     else if (clean(o.pulse_reason)) parts.push(sentence(o.pulse_reason));
     const voice = clean(o.heart_voice).replace(/^「|」$/g, "");
     if (voice) parts.push(`あの人の心の声（わしの見立てじゃ）：\n「${voice}」`);
     const tip = clean(o.tip).replace(/^返すコツは[、,]?/, "");
     if (tip) parts.push(`返すコツは、${sentence(tip)}`);
     if (replies.length) parts.push("下に返し方を3つ置いたぞ。長押しでコピーして使うがよい。");
-    return { text: parts.filter(Boolean).join("\n\n"), replies, choices };
+    return { text: parts.filter(Boolean).join("\n\n"), replies, choices, question };
   }
-  return { text: [head, sentence(o.insight)].filter(Boolean).join("\n\n"), replies: [], choices };
+  const head = [sentence(o.empathy), sentence(o.reflect)].filter(Boolean).join("\n");
+  const middle = [allowAtte ? sentence(o.atte) : "", sentence(o.insight)].filter(Boolean).join("");
+  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices };
 }
 
-export async function senninReply(messages) {
-  const r = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENAI_API_KEY")}` },
-    body: JSON.stringify({
-      model: MODEL,
-      messages,
-      max_tokens: 1000,
-      temperature: 0.7,
-      response_format: { type: "json_schema", json_schema: { name: "sennin_reply", strict: true, schema: REPLY_SCHEMA } },
-    }),
+export async function senninReply(messages, opts = {}) {
+  const read = !!opts.read;
+  const model = opts.model || (read ? READ_MODEL : REPLY_MODEL);
+  const effort = opts.effort ?? (read ? READ_EFFORT : REPLY_EFFORT);
+  const j = await chatCompletion({
+    model,
+    messages,
+    ...chatParams(model, effort, 1000),
+    response_format: {
+      type: "json_schema",
+      json_schema: { name: read ? "sennin_read" : "sennin_talk", strict: true, schema: read ? READ_SCHEMA : TALK_SCHEMA },
+    },
   });
-  if (!r.ok) throw new Error("openai " + r.status + " " + (await r.text()).slice(0, 300));
-  const j = await r.json();
   const raw = (j?.choices?.[0]?.message?.content || "").trim();
   try {
-    return composeReply(JSON.parse(raw));
+    return composeReply(JSON.parse(raw), opts);
   } catch {
     return { text: raw, replies: [], choices: [] };
   }
@@ -369,6 +457,8 @@ async function handleEvent(ev) {
 
   // 読み解きボタン：送り方を案内するだけ（回数に数えない）
   if (!isImage && READ_ASK_RE.test(text)) {
+    state.awaitRead = true;
+    await setJSON(key, state, STATE_TTL);
     await reply(ev.replyToken, [textMsg(READ_ASK_REPLY)]);
     return;
   }
@@ -419,6 +509,12 @@ async function handleEvent(ev) {
     return;
   }
 
+  // 読み解きにするのは、スクショが届いた時と、読み解きボタンの次に、あの人の文面らしきものが来た時だけ（AIに決めさせない）
+  const looksPasted = /[「」『』]|\n/.test(text) || text.length >= 15;
+  const read = isImage || (!!state.awaitRead && looksPasted);
+  state.awaitRead = false;
+  const firstOfDay = state.count === 0;
+
   await showLoading(uid);
 
   let userContent = text;
@@ -441,8 +537,9 @@ async function handleEvent(ev) {
     out = await senninReply([
       { role: "system", content: buildSystem(state) },
       ...state.history.slice(-HISTORY_KEEP),
+      { role: "system", content: turnNote({ read, firstOfDay }) },
       { role: "user", content: userContent },
-    ]);
+    ], { read, allowAtte: true });
   } catch (e) {
     console.warn("[LINE] openai failed", String(e));
   }
@@ -456,22 +553,26 @@ async function handleEvent(ev) {
   const left = limit - state.count;
   const tail = !unlimited && left === 0 ? "\n\n（今日の相談は、これで最後じゃ。また明日な）" : "";
   const quick = choiceQuick(out.choices);
+  if (!read && firstOfDay) quick.push(READ_BUTTON); // その日の最初の返事には、読み解きの入口も出す
 
-  // 読み解きの時は、返信案を1つずつ別の吹き出しにする（長押しで1つだけコピーできるように）
   const messages = [];
-  if (out.replies.length) {
-    messages.push(textMsg(out.text + tail));
-    out.replies.forEach((r, i) => messages.push(textMsg(r, i === out.replies.length - 1 ? quick : null)));
+  if (read) {
+    // 読み解き：本文 → 返信案（1つずつ別の吹き出し、長押しで1つだけコピーできるように）→ 最後に質問
+    messages.push(textMsg(out.text));
+    out.replies.forEach((r) => messages.push(textMsg(r)));
+    messages.push(textMsg((out.question || "どの返し方がお主らしいか、聞かせてくれ。") + tail, quick));
   } else {
     messages.push(textMsg(out.text + tail, quick));
   }
-  await reply(ev.replyToken, messages);
+  await reply(ev.replyToken, messages.slice(0, 5));
 
-  const historyAnswer = out.text + (out.replies.length ? `\n（返し方の案）${out.replies.join(" ／ ")}` : "");
+  const historyAnswer = read
+    ? `${out.text}${out.replies.length ? `\n（返し方の案）${out.replies.join(" ／ ")}` : ""}\n${out.question || ""}`
+    : out.text;
   state.history.push({ role: "user", content: historyUser }, { role: "assistant", content: historyAnswer });
   await compactHistory(state);
   await setJSON(key, state, STATE_TTL);
-  const mode = isImage ? ",mode=image" : out.replies.length ? ",mode=read" : "";
+  const mode = isImage ? ",mode=image" : read ? ",mode=read" : "";
   await logEvent(isImage ? "line_image" : "line_msg", uid, `day=${state.count},total=${state.total}${mode}`);
 }
 

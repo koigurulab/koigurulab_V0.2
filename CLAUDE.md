@@ -65,6 +65,9 @@ LINE_CHANNEL_SECRET     # LINE仙人：Webhookの署名検証（2026/12〜）
 LINE_CHANNEL_ACCESS_TOKEN # LINE仙人：返信・考え中の表示
 KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）。Vercelの連携で自動設定
 LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任意、テスト用）
+LINE_REPLY_MODEL / LINE_REPLY_EFFORT     # LINE仙人の返事（任意。既定 gpt-6-luna / low）
+LINE_READ_MODEL / LINE_READ_EFFORT       # LINE仙人の読み解き（任意。既定 gpt-6.1-terra / low）
+LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT # LINE仙人の記憶の要約（任意。既定 gpt-6-luna / none）
 FREE_REPORT_MODEL       # 無料レポート用モデル（デフォルト: gpt-4.1）
 ```
 
@@ -261,8 +264,15 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### LINEの仙人（段階1：無料、2026/12〜）
 - 方針：サブスクはLINEで。まず無料（1日3回）で出して継続率を見て、続けて使われれば月額980円（Stripe）をつける。LINEのメンバーシップは手数料（App内課金35%）が高いので使わない
 - api/line-webhook.js：LINE公式 @255gxttc のWebhook。返信は Reply API だけ（LINEの通数に数えない）。1日3回まで、超えたら月額の先行登録（postback waitlist）を案内。強い落ち込みの言葉には回数に関係なく #いのちSOS（0120-061-338）とまもろうよこころを案内
-- 返事の型（2026/12/4〜）：共感1文 → 当て1〜2文（1返信に1つ、同じ当ては繰り返さない）→ 見立てか次の一手 → 押せるボタン2〜3択（quickReply）。返事は項目ごとのJSON（mode / feeling / atte / insight / pulse / pulse_reason / heart_voice / tip / replies / choices、strict schema）で受け取り、文章は composeReply で組み立てる（書き出しと順番を固定するため。gpt-4.1-mini は長い指示の中の書式を守りきれなかった）
-- 読み解き（2026/12/4〜、無料の1日3回の中で使える）：あの人とのトーク画面のスクショ、または貼った文面 → 脈の温度・あの人の心の声・返すコツ ＋ 返信案3つ（1つずつ別の吹き出し、長押しでコピー）。画像は保存しない。「あの人のLINEを読み解く」ボタンは送り方の案内だけで回数に数えない
+- 役割（2026/12/4 作り直し）：話を聞いて、気持ちを一緒に言葉にするのが中心。助言は聞かれた時だけ。毎回の当てと助言はくどく、決まり文句になったのでやめた
+- 返事の形：共感の一言（つらかったのう等、分析口調から入らない）→ 気持ちを言葉にする（要約せず、奥の本音を1つ足す。相談者の心の声を「」で1回）→ 当て（その日の最初の返事と、新しい話が出た時だけ。turnNote で毎回指示）→ 見立てか次の一手（聞かれた時だけ）→ 最後に質問1つ。ボタンはその質問への答えを相談者の心の声（一人称）で3つ。その日の最初の返事には読み解きボタンも
+- 返事は項目ごとのJSON（strict schema。ふだん=TALK_SCHEMA、読み解き=READ_SCHEMA）で受け取り、composeReply で組み立てる。指示に見本の会話（振られた相談の2往復）を入れてある
+- モデル（2026/12/4に比較して決定。すべて環境変数で差し替え可、コードの変更は不要）：ふだんの返事は gpt-6-luna（推論 low）、読み解きは gpt-6.1-terra（推論 low）、記憶の要約は gpt-6-luna（推論 none）
+  - 比較：gpt-4.1 / gpt-6-luna / gpt-6.1-terra / gpt-6.2-sol を同じ指示と相談6本（スクショ1本を含む）で比べた。ふだんの返事は luna でも 4.1 や terra とほぼ同じ質で、費用は約1/10〜1/20、返事は2〜4秒で一番速い。スクショの読み解きでは luna が「もう返信済み」を読み落とし、脈を高めに見すぎた。terra と sol は読めた
+  - 目安（1返信）：luna 約0.1円、terra 約0.8円、gpt-4.1 約1.3円、sol 約1.5円。1日30回使う人でも、luna＋読み解きterraなら月200円前後で、月額980円が成り立つ
+  - 推論モデル（gpt-5/6系）は max_completion_tokens と reasoning_effort を渡し、temperature は渡さない（chatParams）。gpt-6.2-sol は推論 none が使えないので、使えない値の時は low で1回やり直す（chatCompletion）
+  - gpt-4.1 に戻す時は LINE_REPLY_MODEL=gpt-4.1（推論レベルは空のまま）
+- 読み解き（2026/12/4〜、無料の1日3回の中で使える）：あの人とのトーク画面のスクショ、または貼った文面 → 脈の温度・あの人の心の声・返すコツ ＋ 返信案3つ（1つずつ別の吹き出し、長押しでコピー）＋ 最後に質問とボタン。画像は保存しない。読み解きにするのは、スクショが届いた時と、「📷 あの人のLINEを読み解く」ボタン（回数に数えない、state.awaitRead を立てる）の次に、あの人の文面らしきもの（「」や改行、15字以上）が来た時だけ。AIには判断させない（以前、スクショも文面もないのに元恋人への返信案が出た）
 - LINE_UNLIMITED_HASHES：回数の上限をかけない人（スプシ token 列の8文字、カンマ区切り）。オーナーの調整・テスト用
 - 記憶：Upstash Redis（koigurulab-redis-shared、東京、無料。占いばあやと共用。ばあやのキーは paid: free: share: rl: ip: sess: ua:、仙人は koi:）の koi:line:u:{userId}（プロフィール、Webのまとめ、LINEのまとめ、直近10発言、1日の回数）。16発言を超えたら古い分を要約。180日で消える。無料のUpstashは使われない期間が続くと休止される（旧DBは2026/11に休止）
 - 引き継ぎ：/api/line-handoff が合言葉（6文字）を作り、要点を koi:handoff:{合言葉} に7日間保存 → LINEで合言葉を送ると記憶に移して削除
@@ -456,6 +466,7 @@ IAP:            expo-in-app-purchases
 
 ## 12. 注意事項・既知の問題
 
+0. **gpt-4.1 / gpt-4.1-mini はAPIで2027/1/14に提供終了**: LINEの仙人は gpt-6 系に移行済み（2026/12/4）。Web版（chat.js / paid-summary.js / paid-report.js / free-report-stream.js / paid-tools.js）と占いばあやはまだ gpt-4.1 系。期限までに移す（モデルを環境変数にして、レポートの質を比べてから切り替える）
 0. **有料APIに決済確認がない**: /api/paid-report と /api/paid-tools は summaryJson さえあれば誰でも呼べる（決済後ページ側はStripeで検証済み）。必要ならAPI側でもsession_idを検証する
 0. **プライバシーポリシー・特商法表記が未掲載**: 相談内容（悩み・心の状態）を /api/log 経由でGoogleスプレッドシートに保存している
 
