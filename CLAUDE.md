@@ -471,7 +471,7 @@ IAP:            expo-in-app-purchases
 
 ## 12. 注意事項・既知の問題
 
-0. **gpt-4.1 / gpt-4.1-mini / gpt-4o-mini はAPIで2027/1/14に提供終了**: LINEの仙人（2026/12/4）とWeb版（2026/12/5）は gpt-6 系に移行。占いばあやは別リポジトリで移行する
+0. **gpt-4.1 / gpt-4.1-mini / gpt-4o-mini はAPIで2027/1/14に提供終了**: LINEの仙人（2026/12/4）、Web版と占いばあや（2026/12/5）は gpt-6 系に移行済み。ばあやは FORTUNE_FREE_MODEL / FORTUNE_PAID_MODEL（と _EFFORT）で差し替え可（既定：無料 gpt-6-luna low、有料 gpt-6-luna medium）
 0. **Web版のモデルの決め方（2026/12/5、架空の相談で gpt-4.1 系と比較）**:
    - チャット：luna low は 4.1-mini と同等以上で、2倍速く1/4の費用
    - 設計図：GPT-6 は指示がないとMBTI・恋愛16タイプを使わず、仙人の見立てを訂正までした。プロンプトに「見立ての扱い」を明記して解決。luna low で45秒（4.1-miniは81秒）
