@@ -61,6 +61,9 @@ STRIPE_PRICE_ID_980     # ¥980 攻略レポート
 STRIPE_PRICE_ID_1980    # ¥1,980 個別戦略書
 STRIPE_PRICE_ID_3980    # ¥3,980 仙人の秘伝書（2026/12/4〜）
 NEXT_PUBLIC_APP_URL     # 本番 URL（例: https://koigurulab.vercel.app）
+LINE_CHANNEL_SECRET     # LINE仙人：Webhookの署名検証（2026/12〜）
+LINE_CHANNEL_ACCESS_TOKEN # LINE仙人：返信・考え中の表示
+KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）
 FREE_REPORT_MODEL       # 無料レポート用モデル（デフォルト: gpt-4.1）
 ```
 
@@ -225,6 +228,9 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 | `purchase` | 決済確認直後 | `transaction_id, value: 980/1980/3980（verify-paidの判定tier）, currency: "JPY"` |
 | `paid_report_complete` | 本文と付録の生成が最後まで終わった時 | `tier, tools_ok`（purchase との差が生成中の離脱） |
 | `paid_tools_resumed` | 再訪時に、できていなかった付録を作り直した時 | `tier` |
+| `line_handoff_click` | 購入画面の、LINEで仙人に続きを相談するボタン | - |
+| `line_handoff_code` | 合言葉ができた時 | - |
+| `line_open` | LINEを開くリンクを押した時 | `with_code` |
 
 ---
 
@@ -247,6 +253,14 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### チャット画面（2026/12/4〜）
 - 仙人の発言はLINE風（左にアイコン assets/senin_320.webp をそのまま、上に名前、しっぽ付き吹き出し）。chat.html の makeAssistantRow
 - 無料レポートの冒頭（タイトルの直後）に目次。押すとその章へ飛び、最後のボタンで購入画面の完全版の目次へ飛ぶ（formatReportBubble）
+
+### LINEの仙人（段階1：無料、2026/12〜）
+- 方針：サブスクはLINEで。まず無料（1日3回）で出して継続率を見て、続けて使われれば月額980円（Stripe）をつける。LINEのメンバーシップは手数料（App内課金35%）が高いので使わない
+- api/line-webhook.js：LINE公式 @255gxttc のWebhook。返信は Reply API だけ（LINEの通数に数えない）。1日3回まで、超えたら月額の先行登録（postback waitlist）を案内。画像は月額の目玉（スクショ読み解き）として先行登録を案内。強い落ち込みの言葉には回数に関係なく #いのちSOS（0120-061-338）とまもろうよこころを案内
+- 記憶：Upstash Redis の koi:line:u:{userId}（プロフィール、Webのまとめ、LINEのまとめ、直近10発言、1日の回数）。16発言を超えたら古い分を要約。180日で消える
+- 引き継ぎ：購入画面のボタン → /api/line-handoff が合言葉（6文字）を作り、要点を koi:handoff:{合言葉} に7日間保存 → LINEで合言葉を送ると記憶に移して削除
+- スプシへの記録（相談の中身は送らない）：event が line_follow / line_msg / line_limit / line_image / line_waitlist / line_handoff / line_crisis。token列はユーザーIDのハッシュ8文字、plan_name列に day=回数,total=累計
+- 段階1の成功指標：LINEで相談した人のうち、1週間以内に別の日にまた相談した人が3割以上
 
 ### テストモード
 - `chat.html?test=1`：A=サンプルで表示（AIなし）／B=6往復を省略してAIで無料レポート／C=通常。GA4・ログ・下書き保存なし、購入ボタンは決済に進まない

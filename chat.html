@@ -2545,20 +2545,60 @@ function showPaywallButtons(token) {
   note.appendChild(tokusho);
   block.appendChild(note);
 
-  // ── LINE 友達追加リンク ──
-  const lineLink = document.createElement("a");
-  // ★ 下の href を実際のLINE公式アカウントURLに変更してください
-  lineLink.href = "https://line.me/R/ti/p/@255gxttc";
-  lineLink.target = "_blank";
-  lineLink.rel = "noopener noreferrer";
-  lineLink.className = "line-follow-btn";
-  lineLink.textContent = "📲 LINE公式をフォローする";
-  block.appendChild(lineLink);
+  // ── LINEで仙人に続きを相談する（Webの相談を合言葉で引き継ぐ）──
+  const LINE_ID = "@255gxttc";
+  const lineBtn = document.createElement("button");
+  lineBtn.type = "button";
+  lineBtn.className = "line-follow-btn";
+  lineBtn.textContent = "💬 LINEで仙人に続きを相談する（無料）";
+  block.appendChild(lineBtn);
 
   const lineNote = document.createElement("div");
   lineNote.className = "line-follow-note";
-  lineNote.textContent = "恋のコツと新しい知らせを、LINEで先に届けるぞ";
+  lineNote.textContent = "1日3回まで無料。この相談の要点を合言葉で引き継ぐぞ（引き継ぎのため7日間だけサーバーに保存）";
   block.appendChild(lineNote);
+
+  lineBtn.addEventListener("click", async () => {
+    track("line_handoff_click", {});
+    lineBtn.disabled = true;
+    lineBtn.textContent = "合言葉を作っておる…";
+    let code = "";
+    try {
+      const sj = JSON.parse(localStorage.getItem(`koi_summaryJson_${token}`) || "null") || {};
+      const dialog = displayLog
+        .filter(m => m && m.text && !String(m.text).startsWith("── ここからは"))
+        .slice(-6);
+      const r = await fetch("/api/line-handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profile,
+          summary: { title: sj.title, opening_current_position: sj.opening_current_position, partner_key_traits: sj.partner_key_traits },
+          dialog,
+        }),
+      });
+      if (r.ok) code = (await r.json()).code || "";
+    } catch (e) {
+      console.warn("line handoff failed:", e);
+    }
+    // ボタンを、LINEを開くリンクに差し替える（押した指でそのまま開けるように）
+    const link = document.createElement("a");
+    link.className = "line-follow-btn";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    if (code) {
+      link.href = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_ID)}/?${encodeURIComponent("合言葉 " + code)}`;
+      link.textContent = "LINEを開いて合言葉を送る";
+      lineNote.textContent = `合言葉：${code}　LINEで仙人に送ると、この相談の続きから話せるぞ（7日間有効）`;
+      track("line_handoff_code", {});
+    } else {
+      link.href = `https://line.me/R/ti/p/${LINE_ID}`;
+      link.textContent = "LINEで仙人を友だちに追加する";
+      lineNote.textContent = "合言葉は作れんかったが、LINEで悩みをそのまま送ってくれれば相談できるぞ";
+    }
+    link.addEventListener("click", () => track("line_open", { with_code: !!code }));
+    lineBtn.replaceWith(link);
+  });
 
   // 「購入しない」ボタン
   const laterBtn = document.createElement("button");
