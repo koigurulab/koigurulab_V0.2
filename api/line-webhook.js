@@ -141,14 +141,33 @@ const SUB_OK = new Set(["active", "trialing", "past_due"]); // past_due は Stri
 const APP_URL = (env("NEXT_PUBLIC_APP_URL") || "https://koigurulab-v0-2.vercel.app").replace(/\/+$/, "");
 const subEnabled = () => !!(env("STRIPE_PRICE_ID_LINE_SUB") && env("STRIPE_SECRET_KEY"));
 const subActive = (state) => !!(state.sub?.id && SUB_OK.has(state.sub.status));
-const SUB_TERMS =
-  "【定期購入（月額）について】毎月自動で更新され、お申し込み日と同じ日に毎月980円（税込）をお支払いいただきます。" +
-  "最低契約期間はなく、いつでも解約できます。解約すると、お支払い済みの期間の終わりまで使え、次の更新から請求は止まります（日割りの返金はありません）。" +
-  "解約は、LINEで「解約」と送ると届く手続き画面から行えます。詳しくは " + APP_URL.replace(/^https?:\/\//, "") + "/tokushoho.html をご覧ください。";
-const SUB_WELCOME =
-  "相談室に入ってくれたんじゃな。ありがとうのう。\n" +
-  "今日から1日" + SUB_DAILY + "回まで、いつでも話してよいぞ。あの人とのトーク画面のスクショも、そのまま送ってくれ。\n\n" +
-  "解約したい時は「解約」と送ってくれれば、手続きの画面を出すからのう。";
+// 無料のお試し：はじめての人だけ3日間（7日もあると恋はけっこう動いてしまうので3日）。一度でも入った人は koi:line:sub_trialed に入れ、2回目からはお試しなし
+const SUB_TRIAL_DAYS = 3;
+const TRIALED_KEY = "koi:line:sub_trialed";
+async function trialEligible(uid) {
+  try { return Number(await redis(["SISMEMBER", TRIALED_KEY, userHash(uid)])) !== 1; } catch { return false; }
+}
+const TRIAL_REASON = "7日もあったら、恋はけっこう動いてしまうからのう。お試しは3日にしたんじゃ。";
+function subTerms(trial) {
+  const head = trial
+    ? "【定期購入（月額）について】はじめの" + SUB_TRIAL_DAYS + "日間は無料です（初めての方のみ）。無料の期間中に解約すれば、料金はかかりません。" +
+      "解約しなければ、お申し込みから" + SUB_TRIAL_DAYS + "日後に初月分の980円（税込）をお支払いいただき、以後は毎月その日に自動で更新されます。"
+    : "【定期購入（月額）について】毎月自動で更新され、お申し込み日と同じ日に毎月980円（税込）をお支払いいただきます。";
+  return head +
+    "最低契約期間はなく、いつでも解約できます。解約すると、お支払い済みの期間の終わりまで使え、次の更新から請求は止まります（日割りの返金はありません）。" +
+    "解約は、LINEで「解約」と送ると届く手続き画面から行えます。詳しくは " + APP_URL.replace(/^https?:\/\//, "") + "/tokushoho.html をご覧ください。";
+}
+const fmtDay = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`; };
+const fmtDayTime = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日の${d.getUTCHours()}時ごろ`; };
+const isTrialing = (state) => state.sub?.status === "trialing" && Number(state.sub.periodEnd) > 0;
+function subWelcome(state) {
+  const trial = isTrialing(state)
+    ? "\n\nはじめの" + SUB_TRIAL_DAYS + "日間は無料じゃ。" + fmtDayTime(state.sub.periodEnd) + "までに「解約」と送れば、料金はかからん。そのまま続ければ、そこから月額980円になるぞ。"
+    : "";
+  return "相談室に入ってくれたんじゃな。ありがとうのう。\n" +
+    "今日から1日" + SUB_DAILY + "回まで、いつでも話してよいぞ。あの人とのトーク画面のスクショも、そのまま送ってくれ。" +
+    trial + "\n\n解約したい時は「解約」と送ってくれれば、手続きの画面を出すからのう。";
+}
 const SUB_DONE_RE = /(入った|入りました|はいった|申し込|申込|登録し|払った|支払|入会)/;
 const PLAN_RE = /^(解約|退会|プラン|相談室|サブスク|月額)(したい|します|する|の?方法|について|を?見る|を?見てみる)?[。！!？?\s]*$/;
 
@@ -216,7 +235,11 @@ async function refreshSub(state, uid) {
     return "";
   }
   const after = subActive(state);
-  if (!before && after) { await logEvent("line_sub_active", uid, ""); return "activated"; }
+  if (!before && after) {
+    try { await redis(["SADD", TRIALED_KEY, userHash(uid)]); } catch { /* 記録できなくても続ける */ }
+    await logEvent("line_sub_active", uid, s.status === "trialing" ? "trial=1" : "");
+    return "activated";
+  }
   if (before && !after) { await logEvent("line_sub_end", uid, `status=${s.status || ""}`); return "ended"; }
   return "";
 }
@@ -226,6 +249,7 @@ async function createSubLink(state, uid) {
   const h = userHash(uid);
   const old = state.sub || {};
   if (old.cs && old.link && Date.now() - (old.linkAt || 0) < 20 * 3600e3) return old.link; // 同じ日のうちは同じリンクを使い回す
+  const trial = await trialEligible(uid);
   if (old.cs) {
     // 前の申し込み画面は閉じておく（2つの画面から二重に申し込まれないように）
     try { await stripeApi("POST", `/checkout/sessions/${encodeURIComponent(old.cs)}/expire`); } catch { /* もう閉じている */ }
@@ -235,18 +259,19 @@ async function createSubLink(state, uid) {
     line_items: { 0: { price: env("STRIPE_PRICE_ID_LINE_SUB"), quantity: 1 } },
     client_reference_id: `line_${h}`,
     metadata: { source: "line_sub", line_uid_hash: h },
-    subscription_data: { metadata: { source: "line_sub", line_uid_hash: h } },
-    success_url: `${APP_URL}/line-sub.html?done=1`,
+    subscription_data: { metadata: { source: "line_sub", line_uid_hash: h }, trial_period_days: trial ? SUB_TRIAL_DAYS : undefined },
+    payment_method_collection: "always", // お試しでもカードを登録してもらう
+    success_url: `${APP_URL}/line-sub.html?done=1${trial ? "&trial=1" : ""}`,
     cancel_url: `${APP_URL}/line-sub.html?cancel=1`,
     locale: "ja",
-    custom_text: { submit: { message: SUB_TERMS } },
+    custom_text: { submit: { message: subTerms(trial) } },
   };
   if (state.sub?.customer) params.customer = state.sub.customer;
   const cs = await stripeApi("POST", "/checkout/sessions", params);
   const t = crypto.randomBytes(9).toString("base64url");
   await redis(["SET", `koi:subgo:${t}`, cs.url, "EX", String(60 * 60 * 23)]);
   const link = `${APP_URL}/api/line-sub?t=${t}`;
-  state.sub = { customer: old.customer || "", cs: cs.id, link, linkAt: Date.now() };
+  state.sub = { customer: old.customer || "", cs: cs.id, link, linkAt: Date.now(), trial };
   return link;
 }
 
@@ -266,19 +291,28 @@ async function findSubByHash(state, uid) {
 }
 
 // 申し込みの案内（Flex）。条件（金額・自動更新・解約）はボタンの前に必ず見せる
-function subOfferMessage(url) {
+function subOfferMessage(url, trial = false) {
+  const priceLines = trial
+    ? [
+        { type: "text", text: `はじめの${SUB_TRIAL_DAYS}日間は無料`, weight: "bold", size: "md", color: "#e45454" },
+        { type: "text", text: `そのあとは${SUB_PRICE_LABEL}`, size: "sm", color: "#e45454" },
+      ]
+    : [{ type: "text", text: SUB_PRICE_LABEL, weight: "bold", size: "md", color: "#e45454" }];
+  const bullets = `・1日${SUB_DAILY}回まで相談できる（スクショの読み解きも）\n・話した中身は覚えておる\n` +
+    (trial ? `・${SUB_TRIAL_DAYS}日のうちに解約すれば、料金はかからん\n` : "") +
+    "・毎月自動で更新。いつでも解約でき、次の更新から請求は止まる（日割りの返金はなし）";
   return {
     type: "flex",
-    altText: `仙人の相談室（${SUB_PRICE_LABEL}）のご案内`,
+    altText: trial ? `仙人の相談室（はじめの${SUB_TRIAL_DAYS}日間無料）のご案内` : `仙人の相談室（${SUB_PRICE_LABEL}）のご案内`,
     contents: {
       type: "bubble",
       body: {
         type: "box", layout: "vertical", spacing: "md",
         contents: [
           { type: "text", text: "仙人の相談室", weight: "bold", size: "lg" },
-          { type: "text", text: SUB_PRICE_LABEL, weight: "bold", size: "md", color: "#e45454" },
-          { type: "text", wrap: true, size: "sm",
-            text: `・1日${SUB_DAILY}回まで相談できる（スクショの読み解きも）\n・話した中身は覚えておる\n・毎月自動で更新。いつでも解約でき、次の更新から請求は止まる（日割りの返金はなし）` },
+          ...priceLines,
+          { type: "text", wrap: true, size: "sm", text: bullets },
+          ...(trial ? [{ type: "text", wrap: true, size: "xs", text: TRIAL_REASON }] : []),
           { type: "text", wrap: true, size: "xs", color: "#6b7280",
             text: "申し込んだら、このトークに戻って話しかけてくれ。解約したい時は「解約」と送ってくれればよい。" },
         ],
@@ -286,7 +320,7 @@ function subOfferMessage(url) {
       footer: {
         type: "box", layout: "vertical", spacing: "sm",
         contents: [
-          { type: "button", style: "primary", color: "#f97373", action: { type: "uri", label: `申し込む（${SUB_PRICE_LABEL.replace("（税込）", "")}）`, uri: url } },
+          { type: "button", style: "primary", color: "#f97373", action: { type: "uri", label: trial ? `${SUB_TRIAL_DAYS}日間無料で試す` : `申し込む（${SUB_PRICE_LABEL.replace("（税込）", "")}）`, uri: url } },
           { type: "button", style: "link", height: "sm", action: { type: "uri", label: "特定商取引法に基づく表記", uri: `${APP_URL}/tokushoho.html` } },
         ],
       },
@@ -297,15 +331,19 @@ function subOfferMessage(url) {
 const SUB_QUICK = [
   { type: "action", action: { type: "postback", label: "相談室を見てみる", data: "subscribe", displayText: "相談室を見てみる" } },
 ];
-const fmtDay = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`; };
-
 // 「解約」「相談室」などと送られた時（回数に数えない）
 async function planReply(state, uid, text = "") {
   if (subActive(state) && state.sub.customer) {
     const s = state.sub;
-    const when = s.periodEnd
-      ? (s.cancelAtEnd ? `${fmtDay(s.periodEnd)}まで使えて、そのあとは止まる予定じゃ。` : `次の更新は${fmtDay(s.periodEnd)}じゃ。`)
-      : "";
+    let when = "";
+    if (s.periodEnd && isTrialing(state)) {
+      when = s.cancelAtEnd
+        ? `${fmtDayTime(s.periodEnd)}まで使えて、そのあとは止まる予定じゃ。料金はかからん。`
+        : `無料のお試しは${fmtDayTime(s.periodEnd)}までじゃ。そのまま続ければ、そこから月額980円になる。`;
+    } else if (s.periodEnd) {
+      when = s.cancelAtEnd ? `${fmtDay(s.periodEnd)}まで使えて、そのあとは止まる予定じゃ。` : `次の更新は${fmtDay(s.periodEnd)}じゃ。`;
+    }
+    s.checkedAt = 0; // 手続きのあとは、次の相談で状態を確かめ直す
     try {
       const ps = await stripeApi("POST", "/billing_portal/sessions", { customer: s.customer, return_url: `${APP_URL}/line-sub.html?portal=1` });
       await logEvent("line_sub_portal", uid, "");
@@ -322,16 +360,17 @@ async function planReply(state, uid, text = "") {
     return [textMsg("お主は今、相談室には入っておらんぞ。お金がかかることはないから、安心してくれ。\n無料の相談は、1日" + FREE_DAILY + "回まで使えるぞ。")];
   }
   const url = await createSubLink(state, uid);
-  await logEvent("line_sub_click", uid, "from=command");
-  return [subOfferMessage(url)];
+  await logEvent("line_sub_click", uid, `from=command${state.sub?.trial ? ",trial=1" : ""}`);
+  return [subOfferMessage(url, !!state.sub?.trial)];
 }
 
 // 申し込みの案内を返す（失敗した時は、謝ってから先行登録に回す）
-async function subOfferReply(state, uid, from) {
+async function subOfferReply(state, uid, from, lead) {
   try {
     const url = await createSubLink(state, uid);
-    await logEvent("line_sub_click", uid, `from=${from}`);
-    return [subOfferMessage(url)];
+    const trial = !!state.sub?.trial;
+    await logEvent("line_sub_click", uid, `from=${from}${trial ? ",trial=1" : ""}`);
+    return [...(lead ? [textMsg(lead(trial))] : []), subOfferMessage(url, trial)];
   } catch (e) {
     console.warn("[LINE] checkout failed", String(e));
     return [textMsg("すまぬ、今、申し込みの画面がうまく作れなんだ。少し時間をおいて「相談室」と送ってくれるか？")];
@@ -416,9 +455,11 @@ const LIMIT_REACHED =
   "今日の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
   "もっと話したい者のために、月額で相談し放題になる仙人の相談室を支度しておる。" +
   "始まった時に知らせを受け取るか？";
-const LIMIT_REACHED_SUB_OFFER =
+const limitOfferText = (trial) =>
   "今日の無料の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
-  "もっと話したい時は、仙人の相談室（月額980円）に入れば、1日" + SUB_DAILY + "回まで話せるぞ。";
+  (trial
+    ? "もっと話したい時は、仙人の相談室なら1日" + SUB_DAILY + "回まで話せるぞ。はじめの" + SUB_TRIAL_DAYS + "日間は無料じゃから、試してみるか？"
+    : "もっと話したい時は、仙人の相談室（月額980円）に入れば、1日" + SUB_DAILY + "回まで話せるぞ。");
 const LIMIT_REACHED_MEMBER = "今日はたくさん話したのう。ここまでにして、続きはまた明日じゃ。ゆっくり休むのじゃぞ。";
 
 // 「あの人のLINEを読み解く」ボタンを押した時（回数には数えない）
@@ -692,7 +733,7 @@ async function handleEvent(ev) {
     const saysDone = !isImage && text.length <= 20 && SUB_DONE_RE.test(text) && !!state.sub;
     if (saysDone && !subActive(state) && await findSubByHash(state, uid)) change = (await refreshSub(state, uid)) || "activated";
     if (change === "activated" && saysDone) {
-      await reply(ev.replyToken, [textMsg(SUB_WELCOME)]);
+      await reply(ev.replyToken, [textMsg(subWelcome(state))]);
       await setJSON(key, state, STATE_TTL);
       return;
     }
@@ -701,7 +742,12 @@ async function handleEvent(ev) {
       await setJSON(key, state, STATE_TTL);
       return;
     }
-    if (change === "activated") subNote = "（相談室に入ってくれてありがとうのう。今日から1日" + SUB_DAILY + "回まで話せるぞ）";
+    if (change === "activated") subNote = "（相談室に入ってくれてありがとうのう。今日から1日" + SUB_DAILY + "回まで話せるぞ" + (isTrialing(state) ? "。お試しは" + fmtDayTime(state.sub.periodEnd) + "までじゃ" : "") + "）";
+    // お試しの終わりが24時間を切ったら、1回だけ知らせる（続けない人が気づかずに払うことがないように）
+    if (!subNote && isTrialing(state) && !state.sub.cancelAtEnd && !state.sub.trialNoted && state.sub.periodEnd - Date.now() < 24 * 3600e3) {
+      subNote = "（無料のお試しは" + fmtDayTime(state.sub.periodEnd) + "までじゃ。続けない時は、それまでに「解約」と送ってくれ。料金はかからん）";
+      state.sub.trialNoted = true;
+    }
     if (change === "ended") subNote = "（相談室の期間が終わったので、今日からは1日" + FREE_DAILY + "回の無料に戻ったぞ）";
 
     // 「解約」「相談室」など（回数に数えない）
@@ -766,8 +812,8 @@ async function handleEvent(ev) {
       await reply(ev.replyToken, [textMsg(LIMIT_REACHED_MEMBER)]);
       await logEvent("line_limit", uid, `total=${state.total},sub=1`);
     } else if (subEnabled()) {
-      const offer = await subOfferReply(state, uid, "limit");
-      await reply(ev.replyToken, [textMsg(LIMIT_REACHED_SUB_OFFER), ...offer]);
+      const offer = await subOfferReply(state, uid, "limit", limitOfferText);
+      await reply(ev.replyToken, offer);
       await logEvent("line_limit", uid, `total=${state.total},offer=1`);
     } else {
       await reply(ev.replyToken, [textMsg(LIMIT_REACHED, WAITLIST_QUICK)]);
@@ -819,10 +865,15 @@ async function handleEvent(ev) {
   state.count += 1;
   state.total += 1;
   const left = limit - state.count;
-  const lastNote = subEnabled() && !subActive(state)
-    ? "\n\n（今日の無料の相談は、これで最後じゃ。もっと話したい時は「相談室」と送ってくれ）"
-    : "\n\n（今日の相談は、これで最後じゃ。また明日な）";
-  const tail = !unlimited && left === 0 ? lastNote : "";
+  let tail = "";
+  if (!unlimited && left === 0) {
+    if (subEnabled() && !subActive(state)) {
+      const trial = await trialEligible(uid);
+      tail = "\n\n（今日の無料の相談は、これで最後じゃ。もっと話したい時は「相談室」と送ってくれ" + (trial ? "。はじめの" + SUB_TRIAL_DAYS + "日間は無料じゃ" : "") + "）";
+    } else {
+      tail = "\n\n（今日の相談は、これで最後じゃ。また明日な）";
+    }
+  }
   const quick = choiceQuick(out.choices);
   if (!read && firstOfDay) quick.push(READ_BUTTON); // その日の最初の返事には、読み解きの入口も出す
 
@@ -854,23 +905,25 @@ async function handleEvent(ev) {
 const LAUNCH_NOTICE_TEXT =
   "待たせたのう。先行登録してくれたお主に、一番に知らせに来たぞ。\n\n" +
   "今日から、仙人の相談室を始めた。\n" +
-  "・月額980円（税込）\n" +
+  "・はじめの3日間は無料じゃ\n" +
+  "・そのあとは月額980円（税込）\n" +
   "・1日30回まで、わしに相談できる（スクショの読み解きも、この30回の中で使える）\n" +
   "・話した中身は、ちゃんと覚えておく\n" +
-  "・毎月自動で更新。いつでも解約でき、解約すれば次の更新から請求は止まる（日割りの返金はない）\n\n" +
+  "・3日のうちに解約すれば、料金はかからん。そのあとも、いつでも解約でき、次の更新から請求は止まる（日割りの返金はない）\n\n" +
+  "7日もあったら、恋はけっこう動いてしまうからのう。お試しは3日にしたんじゃ。\n\n" +
   "前は相談し放題と言うておったが、1日30回までにさせてもろうた。すまぬのう。\n" +
   "無料の1日3回は、これまでどおり使えるから安心してくれ。";
 
 function launchNoticeMessage() {
   return {
     type: "flex",
-    altText: "仙人の相談室を始めたぞ（月額980円）",
+    altText: "仙人の相談室を始めたぞ（はじめの3日間は無料）",
     contents: {
       type: "bubble",
       body: { type: "box", layout: "vertical", contents: [{ type: "text", text: LAUNCH_NOTICE_TEXT, wrap: true, size: "sm" }] },
       footer: {
         type: "box", layout: "vertical",
-        contents: [{ type: "button", style: "primary", color: "#f97373", action: { type: "postback", label: "相談室を見てみる", data: "subscribe", displayText: "相談室を見てみる" } }],
+        contents: [{ type: "button", style: "primary", color: "#f97373", action: { type: "postback", label: "3日間無料で試してみる", data: "subscribe", displayText: "相談室を見てみる" } }],
       },
     },
   };
