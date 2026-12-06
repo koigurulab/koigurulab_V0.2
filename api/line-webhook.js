@@ -847,6 +847,7 @@ async function handleEvent(ev) {
 
   // お知らせの「まず無料で話してみる」：タイプが分からなければ先に聞く。分かっていれば悩みをうながす（どちらも回数に数えない）
   if (!isImage && text === START_TALK_TEXT) {
+    await logEvent("line_start_tap", uid, hasSelfType(state) ? "type=known" : "type=ask");
     if (!hasSelfType(state)) {
       state.typeAsked = Date.now();
       await setJSON(key, state, STATE_TTL);
@@ -1137,11 +1138,47 @@ async function notifyAll(req, res) {
     console.warn("[LINE] broadcast failed", r.status, detail);
     return res.status(502).json({ error: "broadcast failed", status: r.status, detail });
   }
+  const requestId = r.headers?.get?.("x-line-request-id") || "";
+  if (requestId) await redis(["SET", "koi:line:broadcast:launch:req", requestId, "EX", String(60 * 60 * 24 * 365)]);
   await logEvent("line_sub_broadcast", "broadcast", "sent=1");
-  return res.status(200).json({ sent: true, requestId: r.headers?.get?.("x-line-request-id") || "" });
+  return res.status(200).json({ sent: true, requestId });
+}
+
+// 一斉送信の数字（届いた数・開いた人・押した人）。LINEの集計は翌日以降で、20人未満の数字は null になる
+// GET ?notify=stats（&req=送信のリクエストID。なければ保存したものを使う）。数字を見るだけ。LINE_LAUNCH_NOTICE=1 の間だけ
+async function broadcastStats(req, res) {
+  if (env("LINE_LAUNCH_NOTICE") !== "1") return res.status(404).json({ error: "off" });
+  const q = String(req.query?.req || "");
+  const requestId = /^[0-9a-f-]{36}$/i.test(q) ? q : String((await redis(["GET", "koi:line:broadcast:launch:req"])) || "");
+  if (!requestId) return res.status(404).json({ error: "no request id" });
+  const y = new Date(Date.now() + 9 * 3600e3 - 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
+  const [ins, fol] = await Promise.all([
+    lineGet(`/v2/bot/insight/message/event?requestId=${encodeURIComponent(requestId)}`),
+    lineGet(`/v2/bot/insight/followers?date=${y}`),
+  ]);
+  const o = ins?.overview || {};
+  return res.status(200).json({
+    requestId,
+    delivered: o.delivered ?? null,          // 届いた数
+    opened: o.uniqueImpression ?? null,      // 開いた人（20人未満は null）
+    tapped: o.uniqueClick ?? null,           // リンクを押した人（ボタンの postback は数えられない）
+    clicks: ins?.clicks || [],
+    followers: fol?.followers ?? null,
+    blocks: fol?.blocks ?? null,
+    followersDate: y,
+    note: ins ? "" : "LINEの集計がまだ（送った翌日以降に出る）",
+  });
 }
 
 export default async function handler(req, res) {
+  if (req.method === "GET" && req.query?.notify === "stats") {
+    try {
+      return await broadcastStats(req, res);
+    } catch (e) {
+      console.warn("[LINE] stats failed", String(e));
+      return res.status(500).json({ error: "failed" });
+    }
+  }
   if (req.method === "GET" && req.query?.notify === "all") {
     try {
       return await notifyAll(req, res);
