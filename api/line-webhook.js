@@ -9,6 +9,7 @@
 //   OPENAI_API_KEY
 //   LOG_WEBHOOK_URL（任意）     … 利用の記録をスプシへ（相談の中身は送らない）
 //   LINE_UNLIMITED_HASHES（任意）… 回数の上限をかけない人（スプシの token 列の8文字をカンマ区切り。調整・テスト用）
+//   STRIPE_PRICE_ID_LINE_SUB（任意）… 月額（仙人の相談室）のStripe価格ID。入っていれば月額を案内し、無ければ先行登録のまま
 //
 // 返信は Reply API だけを使う（LINEの通数に数えられない）。Push は使わない。
 // スクショ（画像）は読み解きに使うだけで保存しない。
@@ -127,6 +128,215 @@ function textMsg(text, quickItems) {
 const reply = (replyToken, messages) => lineApi("/v2/bot/message/reply", { replyToken, messages });
 const showLoading = (userId) => lineApi("/v2/bot/chat/loading/start", { chatId: userId, loadingSeconds: 20 });
 
+// ───────── 月額（仙人の相談室） ─────────
+// 決済は Stripe Checkout（月額）。Webhook は使わず、相談が来た時に Stripe に問い合わせて契約の状態を確かめる
+//   申し込み：Checkout Session を作り、短いリンク（/api/line-sub?t=…）で渡す → 支払いが終われば session が complete になる
+//   確認：state.sub.cs（申し込み中）→ subscription を取り出す。以後は6時間ごとに subscription の状態を見直す
+//   解約：「解約」と送ると、Stripe のカスタマーポータル（解約・支払い方法の変更）へのリンクを返す
+const SUB_DAILY = 30;                      // 相談室に入っている人の1日の上限（スクショの読み解きも1回）
+const SUB_PRICE_LABEL = "月額980円（税込）";
+const SUB_RECHECK_MS = 6 * 3600e3;         // 契約の状態を見直す間隔
+const SUB_OK = new Set(["active", "trialing", "past_due"]); // past_due は Stripe が再請求している間なので使えるままにする
+const APP_URL = (env("NEXT_PUBLIC_APP_URL") || "https://koigurulab-v0-2.vercel.app").replace(/\/+$/, "");
+const subEnabled = () => !!(env("STRIPE_PRICE_ID_LINE_SUB") && env("STRIPE_SECRET_KEY"));
+const subActive = (state) => !!(state.sub?.id && SUB_OK.has(state.sub.status));
+const SUB_TERMS =
+  "【定期購入（月額）について】毎月自動で更新され、お申し込み日と同じ日に毎月980円（税込）をお支払いいただきます。" +
+  "最低契約期間はなく、いつでも解約できます。解約すると、お支払い済みの期間の終わりまで使え、次の更新から請求は止まります（日割りの返金はありません）。" +
+  "解約は、LINEで「解約」と送ると届く手続き画面から行えます。詳しくは " + APP_URL.replace(/^https?:\/\//, "") + "/tokushoho.html をご覧ください。";
+const SUB_WELCOME =
+  "相談室に入ってくれたんじゃな。ありがとうのう。\n" +
+  "今日から1日" + SUB_DAILY + "回まで、いつでも話してよいぞ。あの人とのトーク画面のスクショも、そのまま送ってくれ。\n\n" +
+  "解約したい時は「解約」と送ってくれれば、手続きの画面を出すからのう。";
+const SUB_DONE_RE = /(入った|入りました|はいった|申し込|申込|登録し|払った|支払|入会)/;
+const PLAN_RE = /^(解約|退会|プラン|相談室|サブスク|月額)(したい|します|する|の?方法|について|を?見る|を?見てみる)?[。！!？?\s]*$/;
+
+function flattenParams(obj, prefix = "", out = []) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null || v === "") continue;
+    const key = prefix ? `${prefix}[${k}]` : k;
+    if (typeof v === "object") flattenParams(v, key, out);
+    else out.push([key, String(v)]);
+  }
+  return out;
+}
+
+async function stripeApi(method, path, params) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const form = params ? new URLSearchParams(flattenParams(params)).toString() : "";
+    const r = await fetch("https://api.stripe.com/v1" + path + (method === "GET" && form ? "?" + form : ""), {
+      method,
+      headers: {
+        Authorization: `Bearer ${env("STRIPE_SECRET_KEY")}`,
+        ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      },
+      body: method === "POST" ? form : undefined,
+      signal: ctrl.signal,
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`stripe ${r.status} ${j?.error?.message || ""}`.trim());
+    return j;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const idOf = (v) => (typeof v === "string" ? v : v?.id || "");
+
+// 契約の状態を Stripe に確かめる。戻り値：activated（今回入った）／ended（今回切れた）／""（変わらず）
+async function refreshSub(state, uid) {
+  const s = state.sub;
+  if (!s || !env("STRIPE_SECRET_KEY")) return "";
+  const before = subActive(state);
+  try {
+    if (s.cs && !s.id) {
+      const cs = await stripeApi("GET", `/checkout/sessions/${encodeURIComponent(s.cs)}`);
+      if (cs.status === "complete" && cs.subscription) {
+        s.id = idOf(cs.subscription);
+        s.customer = idOf(cs.customer) || s.customer;
+        s.checkedAt = 0;
+        delete s.cs;
+      } else if (cs.status === "expired") {
+        delete s.cs;
+      }
+    }
+    if (s.id && Date.now() - (s.checkedAt || 0) > SUB_RECHECK_MS) {
+      const sub = await stripeApi("GET", `/subscriptions/${encodeURIComponent(s.id)}`);
+      s.status = sub.status;
+      s.customer = s.customer || idOf(sub.customer);
+      const end = sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end ?? 0;
+      s.periodEnd = Number(end) * 1000;
+      s.cancelAtEnd = !!sub.cancel_at_period_end;
+      s.checkedAt = Date.now();
+    }
+  } catch (e) {
+    console.warn("[LINE] stripe check failed", String(e));
+    return "";
+  }
+  const after = subActive(state);
+  if (!before && after) { await logEvent("line_sub_active", uid, ""); return "activated"; }
+  if (before && !after) { await logEvent("line_sub_end", uid, `status=${s.status || ""}`); return "ended"; }
+  return "";
+}
+
+// 申し込みのリンクを作る（Checkout Session を作り、短いリンクで渡す。LINEのボタンはURLの長さに上限があるため）
+async function createSubLink(state, uid) {
+  const h = userHash(uid);
+  const old = state.sub || {};
+  if (old.cs && old.link && Date.now() - (old.linkAt || 0) < 20 * 3600e3) return old.link; // 同じ日のうちは同じリンクを使い回す
+  if (old.cs) {
+    // 前の申し込み画面は閉じておく（2つの画面から二重に申し込まれないように）
+    try { await stripeApi("POST", `/checkout/sessions/${encodeURIComponent(old.cs)}/expire`); } catch { /* もう閉じている */ }
+  }
+  const params = {
+    mode: "subscription",
+    line_items: { 0: { price: env("STRIPE_PRICE_ID_LINE_SUB"), quantity: 1 } },
+    client_reference_id: `line_${h}`,
+    metadata: { source: "line_sub", line_uid_hash: h },
+    subscription_data: { metadata: { source: "line_sub", line_uid_hash: h } },
+    success_url: `${APP_URL}/line-sub.html?done=1`,
+    cancel_url: `${APP_URL}/line-sub.html?cancel=1`,
+    locale: "ja",
+    custom_text: { submit: { message: SUB_TERMS } },
+  };
+  if (state.sub?.customer) params.customer = state.sub.customer;
+  const cs = await stripeApi("POST", "/checkout/sessions", params);
+  const t = crypto.randomBytes(9).toString("base64url");
+  await redis(["SET", `koi:subgo:${t}`, cs.url, "EX", String(60 * 60 * 23)]);
+  const link = `${APP_URL}/api/line-sub?t=${t}`;
+  state.sub = { customer: old.customer || "", cs: cs.id, link, linkAt: Date.now() };
+  return link;
+}
+
+// 申し込んだのに記録が見当たらない時の保険：Stripe で、この人のハッシュがついた契約を探す
+async function findSubByHash(state, uid) {
+  try {
+    const q = `metadata['line_uid_hash']:'${userHash(uid)}'`;
+    const r = await stripeApi("GET", "/subscriptions/search", { query: q, limit: 5 });
+    const hit = (r.data || []).find((x) => SUB_OK.has(x.status));
+    if (!hit) return false;
+    state.sub = { customer: idOf(hit.customer), id: hit.id, checkedAt: 0 };
+    return true;
+  } catch (e) {
+    console.warn("[LINE] stripe search failed", String(e));
+    return false;
+  }
+}
+
+// 申し込みの案内（Flex）。条件（金額・自動更新・解約）はボタンの前に必ず見せる
+function subOfferMessage(url) {
+  return {
+    type: "flex",
+    altText: `仙人の相談室（${SUB_PRICE_LABEL}）のご案内`,
+    contents: {
+      type: "bubble",
+      body: {
+        type: "box", layout: "vertical", spacing: "md",
+        contents: [
+          { type: "text", text: "仙人の相談室", weight: "bold", size: "lg" },
+          { type: "text", text: SUB_PRICE_LABEL, weight: "bold", size: "md", color: "#e45454" },
+          { type: "text", wrap: true, size: "sm",
+            text: `・1日${SUB_DAILY}回まで相談できる（スクショの読み解きも）\n・話した中身は覚えておる\n・毎月自動で更新。いつでも解約でき、次の更新から請求は止まる（日割りの返金はなし）` },
+          { type: "text", wrap: true, size: "xs", color: "#6b7280",
+            text: "申し込んだら、このトークに戻って話しかけてくれ。解約したい時は「解約」と送ってくれればよい。" },
+        ],
+      },
+      footer: {
+        type: "box", layout: "vertical", spacing: "sm",
+        contents: [
+          { type: "button", style: "primary", color: "#f97373", action: { type: "uri", label: `申し込む（${SUB_PRICE_LABEL.replace("（税込）", "")}）`, uri: url } },
+          { type: "button", style: "link", height: "sm", action: { type: "uri", label: "特定商取引法に基づく表記", uri: `${APP_URL}/tokushoho.html` } },
+        ],
+      },
+    },
+  };
+}
+
+const SUB_QUICK = [
+  { type: "action", action: { type: "postback", label: "相談室を見てみる", data: "subscribe", displayText: "相談室を見てみる" } },
+];
+const fmtDay = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`; };
+
+// 「解約」「相談室」などと送られた時（回数に数えない）
+async function planReply(state, uid, text = "") {
+  if (subActive(state) && state.sub.customer) {
+    const s = state.sub;
+    const when = s.periodEnd
+      ? (s.cancelAtEnd ? `${fmtDay(s.periodEnd)}まで使えて、そのあとは止まる予定じゃ。` : `次の更新は${fmtDay(s.periodEnd)}じゃ。`)
+      : "";
+    try {
+      const ps = await stripeApi("POST", "/billing_portal/sessions", { customer: s.customer, return_url: `${APP_URL}/line-sub.html?portal=1` });
+      await logEvent("line_sub_portal", uid, "");
+      return [textMsg(`お主は今、相談室に入っておるぞ。${when}\n\n解約や支払い方法の変更は、この画面でできる。\n${ps.url}\n\n※この画面は短い時間で閉じるので、あとでまた「解約」と送れば出し直すぞ。`)];
+    } catch (e) {
+      console.warn("[LINE] portal failed", String(e));
+      return [textMsg(`お主は今、相談室に入っておるぞ。${when}\n\n今、手続きの画面がうまく出せなんだ。解約したい時は koigurulab@gmail.com に「LINEの相談室を解約したい」と送ってくれ。すぐに止めるからのう。`)];
+    }
+  }
+  if (subActive(state)) {
+    return [textMsg("お主は今、相談室に入っておるぞ。解約や支払い方法の変更は、koigurulab@gmail.com に「LINEの相談室について」と送ってくれ。")];
+  }
+  if (/^(解約|退会)/.test(text)) {
+    return [textMsg("お主は今、相談室には入っておらんぞ。お金がかかることはないから、安心してくれ。\n無料の相談は、1日" + FREE_DAILY + "回まで使えるぞ。")];
+  }
+  const url = await createSubLink(state, uid);
+  await logEvent("line_sub_click", uid, "from=command");
+  return [subOfferMessage(url)];
+}
+
+// 申し込みの案内を返す（失敗した時は、謝ってから先行登録に回す）
+async function subOfferReply(state, uid, from) {
+  try {
+    const url = await createSubLink(state, uid);
+    await logEvent("line_sub_click", uid, `from=${from}`);
+    return [subOfferMessage(url)];
+  } catch (e) {
+    console.warn("[LINE] checkout failed", String(e));
+    return [textMsg("すまぬ、今、申し込みの画面がうまく作れなんだ。少し時間をおいて「相談室」と送ってくれるか？")];
+  }
+}
+
 const WAITLIST_QUICK = [
   { type: "action", action: { type: "postback", label: "先行登録する", data: "waitlist", displayText: "先行登録する" } },
 ];
@@ -143,7 +353,12 @@ function choiceQuick(choices) {
 // 1日に相談できる回数（購入者特典がある間は増える）
 const TIER_NAME = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
 const perkActive = (state) => !!(state.perk && Number(state.perk.until) > Date.now());
-const dailyLimit = (state) => (perkActive(state) ? Number(state.perk.daily) || FREE_DAILY : FREE_DAILY);
+const dailyLimit = (state) => {
+  let n = FREE_DAILY;
+  if (perkActive(state)) n = Math.max(n, Number(state.perk.daily) || FREE_DAILY);
+  if (subActive(state)) n = Math.max(n, SUB_DAILY);
+  return n;
+};
 
 const isUnlimited = (uid) =>
   env("LINE_UNLIMITED_HASHES").split(",").map((s) => s.trim()).filter(Boolean).includes(userHash(uid));
@@ -200,6 +415,10 @@ const LIMIT_REACHED =
   "今日の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
   "もっと話したい者のために、月額で相談し放題になる仙人の相談室を支度しておる。" +
   "始まった時に知らせを受け取るか？";
+const LIMIT_REACHED_SUB_OFFER =
+  "今日の無料の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
+  "もっと話したい時は、仙人の相談室（月額980円）に入れば、1日" + SUB_DAILY + "回まで話せるぞ。";
+const LIMIT_REACHED_MEMBER = "今日はたくさん話したのう。ここまでにして、続きはまた明日じゃ。ゆっくり休むのじゃぞ。";
 
 // 「あの人のLINEを読み解く」ボタンを押した時（回数には数えない）
 const READ_ASK_RE = /^(?:📷\s*)?(あの人の)?(LINE|ライン|ﾗｲﾝ|トーク)を?読み解/i;
@@ -436,6 +655,16 @@ async function handleEvent(ev) {
     return;
   }
 
+  // 「相談室を見てみる」「先行登録する」（月額が始まってからは、どちらも申し込みの案内を出す）
+  if (ev.type === "postback" && (ev.postback?.data === "subscribe" || ev.postback?.data === "waitlist") && subEnabled()) {
+    const state = (await getJSON(key)) || newState();
+    await refreshSub(state, uid);
+    const msgs = subActive(state) ? await planReply(state, uid) : await subOfferReply(state, uid, ev.postback.data);
+    await reply(ev.replyToken, msgs);
+    await setJSON(key, state, STATE_TTL);
+    return;
+  }
+
   if (ev.type === "postback" && ev.postback?.data === "waitlist") {
     await redis(["SADD", "koi:line:waitlist", uid]);
     await reply(ev.replyToken, [textMsg("登録しておいたぞ。仙人の相談室が始まったら、一番に知らせるからのう。")]);
@@ -454,6 +683,34 @@ async function handleEvent(ev) {
   const isImage = mtype === "image";
   const text = isImage ? "" : String(ev.message.text || "").trim().slice(0, 1500);
   const state = (await getJSON(key)) || newState();
+
+  // 月額：契約の状態を確かめる（申し込み中の人と、前の確認から6時間たった人だけ Stripe に聞く）
+  let subNote = "";
+  if (subEnabled()) {
+    let change = await refreshSub(state, uid);
+    const saysDone = !isImage && text.length <= 20 && SUB_DONE_RE.test(text) && !!state.sub;
+    if (saysDone && !subActive(state) && await findSubByHash(state, uid)) change = (await refreshSub(state, uid)) || "activated";
+    if (change === "activated" && saysDone) {
+      await reply(ev.replyToken, [textMsg(SUB_WELCOME)]);
+      await setJSON(key, state, STATE_TTL);
+      return;
+    }
+    if (saysDone && !subActive(state)) {
+      await reply(ev.replyToken, [textMsg("まだお支払いが確かめられなんだ。手続きの画面で、最後まで進めたかのう？\n終わっておれば、1分ほど待ってから、もう一度「入ったよ」と送ってくれ。", SUB_QUICK)]);
+      await setJSON(key, state, STATE_TTL);
+      return;
+    }
+    if (change === "activated") subNote = "（相談室に入ってくれてありがとうのう。今日から1日" + SUB_DAILY + "回まで話せるぞ）";
+    if (change === "ended") subNote = "（相談室の期間が終わったので、今日からは1日" + FREE_DAILY + "回の無料に戻ったぞ）";
+
+    // 「解約」「相談室」など（回数に数えない）
+    if (!isImage && PLAN_RE.test(text)) {
+      const msgs = subActive(state) ? await planReply(state, uid, text) : /^(解約|退会)/.test(text) ? await planReply(state, uid, text) : await subOfferReply(state, uid, "command");
+      await reply(ev.replyToken, msgs);
+      await setJSON(key, state, STATE_TTL);
+      return;
+    }
+  }
 
   // 読み解きボタン：送り方を案内するだけ（回数に数えない）
   if (!isImage && READ_ASK_RE.test(text)) {
@@ -504,8 +761,18 @@ async function handleEvent(ev) {
   if (state.day !== today) { state.day = today; state.count = 0; }
   const limit = dailyLimit(state);
   if (!unlimited && state.count >= limit) {
-    await reply(ev.replyToken, [textMsg(LIMIT_REACHED, WAITLIST_QUICK)]);
-    await logEvent("line_limit", uid, `total=${state.total}`);
+    if (subActive(state)) {
+      await reply(ev.replyToken, [textMsg(LIMIT_REACHED_MEMBER)]);
+      await logEvent("line_limit", uid, `total=${state.total},sub=1`);
+    } else if (subEnabled()) {
+      const offer = await subOfferReply(state, uid, "limit");
+      await reply(ev.replyToken, [textMsg(LIMIT_REACHED_SUB_OFFER), ...offer]);
+      await logEvent("line_limit", uid, `total=${state.total},offer=1`);
+    } else {
+      await reply(ev.replyToken, [textMsg(LIMIT_REACHED, WAITLIST_QUICK)]);
+      await logEvent("line_limit", uid, `total=${state.total}`);
+    }
+    await setJSON(key, state, STATE_TTL);
     return;
   }
 
@@ -551,7 +818,10 @@ async function handleEvent(ev) {
   state.count += 1;
   state.total += 1;
   const left = limit - state.count;
-  const tail = !unlimited && left === 0 ? "\n\n（今日の相談は、これで最後じゃ。また明日な）" : "";
+  const lastNote = subEnabled() && !subActive(state)
+    ? "\n\n（今日の無料の相談は、これで最後じゃ。もっと話したい時は「相談室」と送ってくれ）"
+    : "\n\n（今日の相談は、これで最後じゃ。また明日な）";
+  const tail = !unlimited && left === 0 ? lastNote : "";
   const quick = choiceQuick(out.choices);
   if (!read && firstOfDay) quick.push(READ_BUTTON); // その日の最初の返事には、読み解きの入口も出す
 
@@ -564,6 +834,7 @@ async function handleEvent(ev) {
   } else {
     messages.push(textMsg(out.text + tail, quick));
   }
+  if (subNote) messages[0].text = subNote + "\n\n" + messages[0].text;
   await reply(ev.replyToken, messages.slice(0, 5));
 
   const historyAnswer = read

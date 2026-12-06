@@ -47,7 +47,7 @@ koigurulab_V0.2/
 | **フロントエンド** | Vanilla HTML/CSS/JS | フレームワークなし、モバイルファースト |
 | **バックエンド** | Vercel Functions (Node.js) | api/ ディレクトリが Vercel にデプロイされる |
 | **LLM** | OpenAI API | 用途ごとに環境変数で差し替え（api/_openai.js）。既定：チャット・設計図・付録・有料レポート＝gpt-6-luna、無料レポート＝gpt-6.1-terra |
-| **決済** | Stripe Checkout (REST, SDK不使用) | 3プラン（STRIPE_PRICE_ID_980 / _1980 / _3980。¥480のSTRIPE_PRICE_IDは旧画面用に残置）、一回払い。プランは支払額→metadata.tierの順で判定。知らないtierは400 |
+| **決済** | Stripe Checkout (REST, SDK不使用) | 3プラン（STRIPE_PRICE_ID_980 / _1980 / _3980。¥480のSTRIPE_PRICE_IDは旧画面用に残置）、一回払い。プランは支払額→metadata.tierの順で判定。知らないtierは400。LINEの月額（仙人の相談室 ¥980/月）は STRIPE_PRICE_ID_LINE_SUB |
 | **アナリティクス** | GA4 (`G-PMRW6LK7YG`) | カスタムイベント多数 |
 | **データ永続化** | ブラウザ localStorage のみ | サーバー側 DB なし（重大な制約） |
 | **ホスティング** | Vercel | 静的 HTML + Serverless Functions |
@@ -66,6 +66,7 @@ LINE_CHANNEL_SECRET     # LINE仙人：Webhookの署名検証（2026/12〜）
 LINE_CHANNEL_ACCESS_TOKEN # LINE仙人：返信・考え中の表示
 KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）。Vercelの連携で自動設定
 LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任意、テスト用）
+STRIPE_PRICE_ID_LINE_SUB # LINE仙人の月額（仙人の相談室 ¥980/月）。入れると月額の案内が始まる。空なら先行登録のまま
 LINE_REPLY_MODEL / LINE_REPLY_EFFORT     # LINE仙人の返事（任意。既定 gpt-6-luna / low）
 LINE_READ_MODEL / LINE_READ_EFFORT       # LINE仙人の読み解き（任意。既定 gpt-6.1-terra / low）
 LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT # LINE仙人の記憶の要約（任意。既定 gpt-6-luna / none）
@@ -243,6 +244,8 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 | `line_handoff_click` | LINEで仙人に続きを相談するボタン | `location: paywall/decline/paid`（paid は `tier` も） |
 | `line_handoff_code` | 合言葉ができた時 | `location`（paid は `perk`） |
 | `line_open` | LINEを開くリンクを押した時 | `with_code, location` |
+| `line_sub_page` | 月額の申し込み後などのページ（line-sub.html）を開いた時 | `state: done/cancel/expired/portal` |
+| `line_sub_back` | そのページの「LINEに戻る」ボタン | `state` |
 
 ---
 
@@ -283,8 +286,20 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - 引き継ぎ：/api/line-handoff が合言葉（6文字）を作り、要点を koi:handoff:{合言葉} に7日間保存 → LINEで合言葉を送ると記憶に移して削除
 - WebからLINEへの入口（2026/12/4〜）：①購入画面は目立たない小さなリンクだけ（無料のLINEに逃げて買う人が減らないように）②「今は購入しない」を押すと、仙人がLINEの続きを案内して大きな緑ボタン＋「やっぱり完全版を見る」③購入後のレポート画面（paid-success.html の showLineCard、本文の後ろ＋冒頭にリンク）。TikTokから直接LINEに入る道は作らない（Webで有料レポートを買うほど悩みが深い人を、LINEの月額につなげたいので）
 - 購入者特典：決済後の画面から作った合言葉は、line-handoff が Stripe で支払い済みを確かめて perk（30日間・1日5回、tier）をつける。1つの購入で特典つきの合言葉は3つまで（koi:perk:{session_id}）。LINEの仙人は state.perk がある間、上限を5回にし、購入したレポート名を知った上で話す
-- スプシへの記録（相談の中身は送らない）：event が line_follow / line_msg / line_limit / line_image / line_waitlist / line_handoff / line_crisis。token列はユーザーIDのハッシュ8文字、plan_name列に day=回数,total=累計（読み解きの時は ,mode=read、スクショは line_image で ,mode=image）
+- スプシへの記録（相談の中身は送らない）：event が line_follow / line_msg / line_limit / line_image / line_waitlist / line_handoff / line_crisis（月額は段階2を参照）。token列はユーザーIDのハッシュ8文字、plan_name列に day=回数,total=累計（読み解きの時は ,mode=read、スクショは line_image で ,mode=image）
 - 段階1の成功指標：LINEで相談した人のうち、1週間以内に別の日にまた相談した人が3割以上
+
+### LINEの仙人（段階2：月額 仙人の相談室 ¥980/月、2026/12/6 実装）
+- 環境変数 STRIPE_PRICE_ID_LINE_SUB を入れた時だけ動く（空なら段階1のまま。先行登録のボタンも残る）
+- 中身：1日30回まで（読み解きも1回）。無料は1日3回、購入者特典は5回のまま。会員が30回に達したら勧誘せず休むよう伝える
+- 申し込みの流れ：無料の3回を使い切る／「相談室」と送る／先行登録のボタン → Stripe Checkout（mode=subscription、custom_text に自動更新と解約の条件、metadata.line_uid_hash）を作り、短いリンク /api/line-sub?t=…（Redis koi:subgo:、23時間）で渡す。同じ日は同じリンクを使い回し、作り直す時は前の画面を expire（二重申し込み防止）
+- 確認は Webhook なし：相談が来た時に、申し込み中なら Checkout Session、会員なら6時間ごとに Subscription を Stripe に聞いて state.sub（id, customer, status, periodEnd, cancelAtEnd）を更新。active / trialing / past_due を会員とみなす。「入ったよ」と送られて記録が無い時は subscriptions/search（metadata の line_uid_hash）で探す
+- 支払い後は line-sub.html?done=1 → 「LINEに戻って『入ったよ』と送る」ボタン（oaMessage）→ 歓迎の言葉
+- 解約：「解約」と送ると Stripe のカスタマーポータルのリンク（期間の終わりに解約、支払い方法の変更）。ポータルが作れない時はメールで受ける。日割りの返金なし
+- Stripe が落ちていても相談は止めない（確認に失敗したら前の状態のまま）
+- スプシ：line_sub_click（from=limit/command/subscribe/waitlist）、line_sub_active、line_sub_end（status=）、line_sub_portal、line_limit に offer=1 / sub=1
+- 段階2の成功指標：上限に達した人のうち申し込んだ人 5%以上、M1→M2 継続 60%以上
+- 特商法（tokushoho.html）とプライバシーポリシーに月額の項目を追加済み
 
 ### テストモード
 - `chat.html?test=1`：A=サンプルで表示（AIなし）／B=6往復を省略してAIで無料レポート／C=通常。GA4・ログ・下書き保存なし、購入ボタンは決済に進まない
