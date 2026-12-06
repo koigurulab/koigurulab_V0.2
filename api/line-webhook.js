@@ -10,7 +10,9 @@
 //   LOG_WEBHOOK_URL（任意）     … 利用の記録をスプシへ（相談の中身は送らない）
 //   LINE_UNLIMITED_HASHES（任意）… 回数の上限をかけない人（スプシの token 列の8文字をカンマ区切り。調整・テスト用）
 //   STRIPE_PRICE_ID_LINE_SUB（任意）… 月額（仙人の相談室）のStripe価格ID。入っていれば月額を案内し、無ければ先行登録のまま
-//   LINE_LAUNCH_NOTICE（任意）… "1" の間だけ、先行登録した人への開始のお知らせ（GET ?notify=waitlist）を送れる。1人に1回だけ
+//   LINE_LAUNCH_NOTICE（任意）… "1" の間だけ、先行登録した人への開始のお知らせ（GET ?notify=waitlist）を送れる。1人に1回だけ。
+//                               友だち全員への送信の下見（GET ?notify=all&dry=1：友だち数と今月の残り通数）もこの間だけ
+//   LINE_BROADCAST_NOTICE（任意）… "1" の間だけ、友だち全員へ相談室のお知らせ（GET ?notify=all）を送れる。1回だけ
 //
 // 返信は Reply API だけを使う（LINEの通数に数えられない）。Push は使わない。
 // スクショ（画像）は読み解きに使うだけで保存しない。
@@ -950,7 +952,95 @@ async function notifyWaitlist(req, res) {
   return res.status(200).json({ sent, targets: targets.length });
 }
 
+// ───────── 友だち全員へのお知らせ（月額の開始） ─────────
+// 先行登録していない人（7月ごろ「気になる」と言ってくれた人など）にも届けるため、LINEの一斉送信（broadcast）を使う
+// 通数は友だちの数だけ使う。今月の残りが足りないと送れないので、先に dry=1 で確かめる。送るのは1回だけ（koi:line:broadcast:launch）
+const BROADCAST_NOTICE_TEXT =
+  "久しぶりじゃのう。恋愛仙人じゃ。\n" +
+  "待たせたが、仙人の相談室を始めたぞ。\n\n" +
+  "・はじめの3日間は無料じゃ\n" +
+  "・そのあとは月額980円（税込）\n" +
+  "・1日30回まで、わしに相談できる（あの人とのトーク画面のスクショを送れば、脈の温度と返し方も読み解くぞ）\n" +
+  "・話した中身は、ちゃんと覚えておく\n" +
+  "・3日のうちに解約すれば、料金はかからん。そのあとも、いつでも解約でき、次の更新から請求は止まる（日割りの返金はない）\n\n" +
+  "7日もあったら、恋はけっこう動いてしまうからのう。お試しは3日にしたんじゃ。\n\n" +
+  "前は相談し放題と言うておったが、1日30回までにさせてもろうた。すまぬのう。\n" +
+  "入らなくても、1日3回までは無料で話せるぞ。今の悩みを、そのまま送ってくれ。";
+
+function broadcastNoticeMessage() {
+  return {
+    type: "flex",
+    altText: "仙人の相談室を始めたぞ（はじめの3日間は無料）",
+    contents: {
+      type: "bubble",
+      body: { type: "box", layout: "vertical", contents: [{ type: "text", text: BROADCAST_NOTICE_TEXT, wrap: true, size: "sm" }] },
+      footer: {
+        type: "box", layout: "vertical", spacing: "sm",
+        contents: [
+          { type: "button", style: "primary", color: "#f97373", action: { type: "postback", label: "3日間無料で試してみる", data: "subscribe", displayText: "相談室を見てみる" } },
+          { type: "button", style: "link", height: "sm", action: { type: "message", label: "まず無料で話してみる", text: "仙人、話を聞いてほしい" } },
+        ],
+      },
+    },
+  };
+}
+
+async function lineGet(path) {
+  const r = await fetch("https://api.line.me" + path, { headers: { Authorization: `Bearer ${env("LINE_CHANNEL_ACCESS_TOKEN")}` } });
+  if (!r.ok) return null;
+  return r.json();
+}
+
+async function notifyAll(req, res) {
+  if (env("LINE_LAUNCH_NOTICE") !== "1") return res.status(404).json({ error: "off" });
+  if (!subEnabled()) return res.status(409).json({ error: "subscription not enabled" });
+  const doneKey = "koi:line:broadcast:launch";
+  if (req.query?.dry === "1") {
+    const y = new Date(Date.now() + 9 * 3600e3 - 86400e3).toISOString().slice(0, 10).replace(/-/g, ""); // 日本時間の昨日（友だち数は前日分まで）
+    const [quota, used, fol, done] = await Promise.all([
+      lineGet("/v2/bot/message/quota"),
+      lineGet("/v2/bot/message/quota/consumption"),
+      lineGet(`/v2/bot/insight/followers?date=${y}`),
+      redis(["GET", doneKey]),
+    ]);
+    return res.status(200).json({
+      quota: quota ? (quota.type === "limited" ? quota.value : "none") : null,
+      usedThisMonth: used?.totalUsage ?? null,
+      followers: fol?.followers ?? null,
+      reachable: fol?.targetedReaches ?? null, // ブロックなどを除いた、届く人数（＝使う通数の目安）
+      blocks: fol?.blocks ?? null,
+      followersDate: y,
+      alreadySent: !!done,
+    });
+  }
+  if (env("LINE_BROADCAST_NOTICE") !== "1") return res.status(403).json({ error: "broadcast not approved" });
+  const ok = await redis(["SET", doneKey, new Date().toISOString(), "NX", "EX", String(60 * 60 * 24 * 365)]);
+  if (ok !== "OK") return res.status(409).json({ error: "already sent" });
+  const r = await fetch("https://api.line.me/v2/bot/message/broadcast", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env("LINE_CHANNEL_ACCESS_TOKEN")}`, "Content-Type": "application/json", "X-Line-Retry-Key": crypto.randomUUID() },
+    body: JSON.stringify({ messages: [broadcastNoticeMessage()] }),
+  });
+  if (!r.ok) {
+    let detail = "";
+    try { detail = (await r.json())?.message || ""; } catch { /* なし */ }
+    await redis(["DEL", doneKey]); // 送れなかった時は、もう一度送れるように戻す
+    console.warn("[LINE] broadcast failed", r.status, detail);
+    return res.status(502).json({ error: "broadcast failed", status: r.status, detail });
+  }
+  await logEvent("line_sub_broadcast", "broadcast", "sent=1");
+  return res.status(200).json({ sent: true, requestId: r.headers?.get?.("x-line-request-id") || "" });
+}
+
 export default async function handler(req, res) {
+  if (req.method === "GET" && req.query?.notify === "all") {
+    try {
+      return await notifyAll(req, res);
+    } catch (e) {
+      console.warn("[LINE] broadcast notify failed", String(e));
+      return res.status(500).json({ error: "failed" });
+    }
+  }
   if (req.method === "GET" && req.query?.notify === "waitlist") {
     try {
       return await notifyWaitlist(req, res);
