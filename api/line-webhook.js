@@ -453,6 +453,63 @@ const GREETING =
 const READ_BUTTON = { type: "action", action: { type: "message", label: "📷 あの人のLINEを読み解く", text: "📷 あの人のLINEを読み解く" } };
 const GREETING_QUICK = [READ_BUTTON, ...choiceQuick(["悩みを聞いてほしい"])];
 
+// ───────── タイプを聞く（Webを通らずLINEに来た人は、MBTIが分からず当てが弱くなるので） ─────────
+// 自分のMBTI → あの人のMBTI の順に、ボタンで聞く（回数に数えない）。自動で聞くのは1人1回（state.typeAsked）
+// 聞く時：友だち追加の時／相談室に入った時／お知らせの「まず無料で話してみる」／タイプが分からない人の、その日の最初の返事のあと
+// 「MBTI」「タイプを変える」と送れば、いつでも聞き直す
+const MBTI_LIST = ["INTJ", "INTP", "ENTJ", "ENTP", "INFJ", "INFP", "ENFJ", "ENFP", "ISTJ", "ISFJ", "ESTJ", "ESFJ", "ISTP", "ISFP", "ESTP", "ESFP"];
+const TYPE_RE = /^(MBTI|ＭＢＴＩ|タイプ)(を?(変える|変えたい|直す|直したい|登録|教える|入れる|入れ直す))?[。！!？?\s]*$/i;
+const START_TALK_TEXT = "仙人、話を聞いてほしい"; // 友だち全員へのお知らせの「まず無料で話してみる」ボタンが送る文
+const hasSelfType = (state) => !!state.profile?.selfMBTI;
+
+function typeAskMessage(who, lead) {
+  const self = who === "self";
+  const row = (list) => ({
+    type: "box", layout: "horizontal", spacing: "xs",
+    contents: list.map((t) => ({
+      type: "button", style: "secondary", height: "sm",
+      action: { type: "postback", label: t, data: `type:${who}:${t}`, displayText: self ? `わたしは${t}` : `あの人は${t}` },
+    })),
+  });
+  return {
+    type: "flex",
+    altText: self ? "お主のMBTIを教えてくれ" : "あの人のMBTIを教えてくれ",
+    contents: {
+      type: "bubble",
+      body: {
+        type: "box", layout: "vertical", spacing: "xs",
+        contents: [
+          { type: "text", wrap: true, size: "sm", text: lead },
+          ...[0, 4, 8, 12].map((i) => row(MBTI_LIST.slice(i, i + 4))),
+          { type: "button", style: "link", height: "sm", action: { type: "postback", label: "分からない", data: `type:${who}:none`, displayText: "分からない" } },
+        ],
+      },
+    },
+  };
+}
+const TYPE_ASK_SELF_LEAD = "お主のMBTIを教えてくれるか？ 分かっておると、お主の気持ちや恋のクセを、もっと当てられるんじゃ。";
+const TYPE_ASK_SELF_LATER = "ひとつだけ聞かせてくれ。お主のMBTIは分かるか？ 分かれば、お主の気持ちをもっと当てられる。分からなければ、そのまま話の続きを送ってくれればよいぞ。";
+
+// ボタンが押された時（type:self:INFP など）
+async function handleTypePostback(state, uid, data) {
+  const [, who, val] = data.split(":");
+  if (!["self", "target"].includes(who)) return [];
+  const t = MBTI_LIST.includes(val) ? val : "";
+  state.profile = state.profile || {};
+  if (who === "self") {
+    if (t) state.profile.selfMBTI = t;
+    await logEvent("line_type", uid, `who=self,type=${t || "none"}`);
+    const head = t ? `${t}じゃな。覚えておくぞ。` : "分からなくても大丈夫じゃ。";
+    return [typeAskMessage("target", `${head}\nでは、あの人のMBTIは分かるか？`)];
+  }
+  if (t) state.profile.targetMBTI = t;
+  await logEvent("line_type", uid, `who=target,type=${t || "none"}`);
+  const self = state.profile.selfMBTI;
+  const head = t && self ? `${self}のお主と、${t}のあの人か。覚えたぞ。` : t ? `${t}のあの人か。覚えたぞ。` : "分かった。あの人のことは、話を聞きながらつかんでいくぞ。";
+  const tail = state.history?.length ? "では、話の続きを聞かせてくれ。" : "では、今の悩みを、そのまま送ってくれ。";
+  return [textMsg(`${head}\n${tail}`)];
+}
+
 const LIMIT_REACHED =
   "今日の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
   "もっと話したい者のために、月額で相談し放題になる仙人の相談室を支度しておる。" +
@@ -515,7 +572,7 @@ export function buildSystem(state) {
 姿勢：
 - 否定しない、ジャッジしない、命令しない。
 - あの人の気持ちは断定せず、仙人の見立てとして話す。相談者が話していない出来事を作らない。
-- MBTIや恋愛16タイプは、分かっている時だけ自然に使う。
+- MBTIや恋愛16タイプは、分かっている時だけ自然に使う。分かっている時は、当て（atte）でも、タイプらしさと話した事実を重ねて言い当てる（例：INFPのお主らしく、言えなかった気持ちを、ずっと胸の中で育ててきたんじゃな）。分からない時は、話した事実だけで当てる。
 
 ふだんの相談の返事（項目ごとの決まり）：
 - empathy：最初の一言。相談者に向けた、あたたかくて短い一言にする（例：つらかったのう／それは悔しいのう／よう話してくれたのう／しんどかったな／そう思ってしまうくらい、こたえておるんじゃな）。
@@ -694,8 +751,26 @@ async function handleEvent(ev) {
   const key = `koi:line:u:${uid}`;
 
   if (ev.type === "follow") {
-    await reply(ev.replyToken, [textMsg(GREETING, GREETING_QUICK)]);
+    const st = (await getJSON(key)) || newState();
+    const msgs = [textMsg(GREETING)];
+    if (!hasSelfType(st)) {
+      msgs.push({ ...typeAskMessage("self", TYPE_ASK_SELF_LEAD + "\n（Webで相談した者は、合言葉を送ってくれれば飛ばしてよいぞ）"), quickReply: { items: GREETING_QUICK } });
+      st.typeAsked = Date.now();
+      await setJSON(key, st, STATE_TTL);
+    } else {
+      msgs[0] = textMsg(GREETING, GREETING_QUICK);
+    }
+    await reply(ev.replyToken, msgs);
     await logEvent("line_follow", uid, "");
+    return;
+  }
+
+  // タイプのボタン（回数に数えない）
+  if (ev.type === "postback" && String(ev.postback?.data || "").startsWith("type:")) {
+    const st = (await getJSON(key)) || newState();
+    const msgs = await handleTypePostback(st, uid, ev.postback.data);
+    if (msgs.length) await reply(ev.replyToken, msgs);
+    await setJSON(key, st, STATE_TTL);
     return;
   }
 
@@ -735,7 +810,12 @@ async function handleEvent(ev) {
     const saysDone = !isImage && text.length <= 20 && SUB_DONE_RE.test(text) && !!state.sub;
     if (saysDone && !subActive(state) && await findSubByHash(state, uid)) change = (await refreshSub(state, uid)) || "activated";
     if (change === "activated" && saysDone) {
-      await reply(ev.replyToken, [textMsg(subWelcome(state))]);
+      const welcome = [textMsg(subWelcome(state))];
+      if (!hasSelfType(state)) {
+        welcome.push(typeAskMessage("self", "はじめに、ひとつだけ聞かせてくれ。" + TYPE_ASK_SELF_LEAD));
+        state.typeAsked = Date.now();
+      }
+      await reply(ev.replyToken, welcome);
       await setJSON(key, state, STATE_TTL);
       return;
     }
@@ -754,6 +834,27 @@ async function handleEvent(ev) {
       await setJSON(key, state, STATE_TTL);
       return;
     }
+  }
+
+  // 「MBTI」「タイプを変える」：タイプを聞き直す（回数に数えない）
+  if (!isImage && TYPE_RE.test(text)) {
+    state.typeAsked = Date.now();
+    await setJSON(key, state, STATE_TTL);
+    const now = state.profile?.selfMBTI ? `今は、お主は${state.profile.selfMBTI}${state.profile.targetMBTI ? `、あの人は${state.profile.targetMBTI}` : ""}で覚えておる。\n` : "";
+    await reply(ev.replyToken, [typeAskMessage("self", `${now}お主のMBTIを教えてくれ。`)]);
+    return;
+  }
+
+  // お知らせの「まず無料で話してみる」：タイプが分からなければ先に聞く。分かっていれば悩みをうながす（どちらも回数に数えない）
+  if (!isImage && text === START_TALK_TEXT) {
+    if (!hasSelfType(state)) {
+      state.typeAsked = Date.now();
+      await setJSON(key, state, STATE_TTL);
+      await reply(ev.replyToken, [typeAskMessage("self", "よう来たのう。話を聞く前に、ひとつだけ。" + TYPE_ASK_SELF_LEAD)]);
+    } else {
+      await reply(ev.replyToken, [textMsg("もちろんじゃ。今の悩みを、そのまま送ってくれ。あの人とのトーク画面のスクショでもよいぞ。")]);
+    }
+    return;
   }
 
   // 読み解きボタン：送り方を案内するだけ（回数に数えない）
@@ -778,7 +879,7 @@ async function handleEvent(ev) {
   if (code) {
     const h = await getJSON(`koi:handoff:${code.toUpperCase()}`);
     if (h) {
-      state.profile = h.profile || null;
+      state.profile = h.profile ? { ...(state.profile || {}), ...h.profile } : state.profile || null; // LINEで聞いたタイプは残し、Webの内容で上書き
       state.webSummary = h.webSummary || "";
       if (Array.isArray(h.dialog) && state.history.length === 0) state.history = h.dialog.slice(-6); // LINEで話した記録があれば残す
       const paidPerk = h.perk && Number(h.perk.until) > Date.now();
@@ -884,6 +985,14 @@ async function handleEvent(ev) {
     messages.push(textMsg(out.text + tail, quick));
   }
   if (subNote) messages[0].text = subNote + "\n\n" + messages[0].text;
+  // タイプが分からない人には、その日の最初の返事のあとで1回だけ聞く（返事のボタンは、聞く吹き出しの下に移す）
+  if (!read && firstOfDay && !hasSelfType(state) && !state.typeAsked && messages.length < 5) {
+    const last = messages[messages.length - 1];
+    const ask = typeAskMessage("self", TYPE_ASK_SELF_LATER);
+    if (last.quickReply) { ask.quickReply = last.quickReply; delete last.quickReply; }
+    messages.push(ask);
+    state.typeAsked = Date.now();
+  }
   await reply(ev.replyToken, messages.slice(0, 5));
 
   const historyAnswer = read
