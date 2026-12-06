@@ -245,7 +245,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 | `line_handoff_click` | LINEで仙人に続きを相談するボタン | `location: paywall/decline/paid`（paid は `tier` も） |
 | `line_handoff_code` | 合言葉ができた時 | `location`（paid は `perk`） |
 | `line_open` | LINEを開くリンクを押した時 | `with_code, location` |
-| `line_sub_page` | 月額の申し込み後などのページ（line-sub.html）を開いた時 | `state: done/cancel/expired/portal` |
+| `line_sub_page` | 月額の申し込み後などのページ（line-sub.html）を開いた時 | `state: done/cancel/expired/portal, trial: 0/1` |
 | `line_sub_back` | そのページの「LINEに戻る」ボタン | `state` |
 
 ---
@@ -293,12 +293,13 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### LINEの仙人（段階2：月額 仙人の相談室 ¥980/月、2026/12/6 実装）
 - 環境変数 STRIPE_PRICE_ID_LINE_SUB を入れた時だけ動く（空なら段階1のまま。先行登録のボタンも残る）
 - 中身：1日30回まで（読み解きも1回）。無料は1日3回、購入者特典は5回のまま。会員が30回に達したら勧誘せず休むよう伝える
+- 無料のお試し（2026/12/6〜）：初めての人だけ3日間（オーナーの判断：7日もあると恋はけっこう動いてしまうので3日）。Checkout の subscription_data.trial_period_days=3、カードは登録してもらう。一度でも入った人は Redis koi:line:sub_trialed（ユーザーIDのハッシュ、消えない）に入れ、2回目からはお試しなし。お試しの終わる前の知らせは出さない（オーナーの判断）。いつまで無料かは、申し込み画面の条件の文・入った時の歓迎の言葉・「解約」「相談室」と送った時に日時で伝える。案内・歓迎・解約の文はお試し中かどうかで出し分け
 - 申し込みの流れ：無料の3回を使い切る／「相談室」と送る／先行登録のボタン → Stripe Checkout（mode=subscription、custom_text に自動更新と解約の条件、metadata.line_uid_hash）を作り、短いリンク /api/line-sub?t=…（Redis koi:subgo:、23時間）で渡す。同じ日は同じリンクを使い回し、作り直す時は前の画面を expire（二重申し込み防止）
 - 確認は Webhook なし：相談が来た時に、申し込み中なら Checkout Session、会員なら6時間ごとに Subscription を Stripe に聞いて state.sub（id, customer, status, periodEnd, cancelAtEnd）を更新。active / trialing / past_due を会員とみなす。「入ったよ」と送られて記録が無い時は subscriptions/search（metadata の line_uid_hash）で探す
 - 支払い後は line-sub.html?done=1 → 「LINEに戻って『入ったよ』と送る」ボタン（oaMessage）→ 歓迎の言葉
 - 解約：「解約」と送ると Stripe のカスタマーポータルのリンク（期間の終わりに解約、支払い方法の変更）。ポータルが作れない時はメールで受ける。日割りの返金なし
 - Stripe が落ちていても相談は止めない（確認に失敗したら前の状態のまま）
-- スプシ：line_sub_click（from=limit/command/subscribe/waitlist）、line_sub_active、line_sub_end（status=）、line_sub_portal、line_limit に offer=1 / sub=1
+- スプシ：line_sub_click（from=limit/command/subscribe/waitlist、お試しつきは ,trial=1）、line_sub_active（お試しで入った時は trial=1）、line_sub_end（status=）、line_sub_portal、line_limit に offer=1 / sub=1
 - 段階2の成功指標：上限に達した人のうち申し込んだ人 5%以上、M1→M2 継続 60%以上
 - 特商法（tokushoho.html）とプライバシーポリシーに月額の項目を追加済み
 - Stripe（本番、2026/12/6作成）：価格 price_1UjeMvHXAtJwNAKdMxxCEOKR（lookup_key line_sennin_sub_980、商品 prod_VlAi2RmZvnP9i7）、カスタマーポータル bpc_1UjeN7HXAtJwNAKd7SGljtC8（既定。期間の終わりに解約、支払い方法の変更、請求履歴、解約理由の選択）

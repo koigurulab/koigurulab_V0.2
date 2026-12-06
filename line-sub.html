@@ -78,6 +78,7 @@
       <h1>相談室へようこそ</h1>
       <p>申し込んでくれてありがとうのう。<br />LINEに戻って「入ったよ」と送ってくれれば、今日から1日30回まで話せるようになるぞ。</p>
       <a class="btn" id="btn-done" href="#">LINEに戻って「入ったよ」と送る</a>
+      <p class="muted" id="trial-note" hidden>はじめの3日間は無料です。続けない時は、3日のうちにLINEで「解約」と送れば料金はかかりません。</p>
       <p class="muted">月額980円（税込）・毎月自動で更新されます。解約したい時は、LINEで「解約」と送ってください。</p>
     </section>
 
@@ -108,6 +109,7 @@
       var q = new URLSearchParams(location.search);
       var state = q.get("done") ? "done" : q.get("cancel") ? "cancel" : q.get("portal") ? "portal" : "expired";
       document.getElementById("s-" + state).classList.add("on");
+      if (state === "done" && q.get("trial")) document.getElementById("trial-note").hidden = false;
 
       var send = function (text) { return "https://line.me/R/oaMessage/" + encodeURIComponent(LINE_ID) + "/?" + encodeURIComponent(text); };
       var open = "https://line.me/R/ti/p/" + LINE_ID;
@@ -115,7 +117,7 @@
       var btn = document.getElementById("btn-" + state);
       btn.href = hrefs[state];
       btn.addEventListener("click", function () { track("line_sub_back", { state: state }); });
-      track("line_sub_page", { state: state });
+      track("line_sub_page", { state: state, trial: q.get("trial") ? 1 : 0 });
     })();
   </script>
 </body>
