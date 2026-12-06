@@ -67,6 +67,7 @@ LINE_CHANNEL_ACCESS_TOKEN # LINE仙人：返信・考え中の表示
 KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）。Vercelの連携で自動設定
 LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任意、テスト用）
 STRIPE_PRICE_ID_LINE_SUB # LINE仙人の月額（仙人の相談室 ¥980/月）。入れると月額の案内が始まる。空なら先行登録のまま
+LINE_LAUNCH_NOTICE      # "1" の間だけ、先行登録した人へ月額開始のお知らせを送れる（GET /api/line-webhook?notify=waitlist、dry=1 で人数だけ）。1人1回
 LINE_REPLY_MODEL / LINE_REPLY_EFFORT     # LINE仙人の返事（任意。既定 gpt-6-luna / low）
 LINE_READ_MODEL / LINE_READ_EFFORT       # LINE仙人の読み解き（任意。既定 gpt-6.1-terra / low）
 LINE_SUMMARY_MODEL / LINE_SUMMARY_EFFORT # LINE仙人の記憶の要約（任意。既定 gpt-6-luna / none）
@@ -300,6 +301,9 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - スプシ：line_sub_click（from=limit/command/subscribe/waitlist）、line_sub_active、line_sub_end（status=）、line_sub_portal、line_limit に offer=1 / sub=1
 - 段階2の成功指標：上限に達した人のうち申し込んだ人 5%以上、M1→M2 継続 60%以上
 - 特商法（tokushoho.html）とプライバシーポリシーに月額の項目を追加済み
+- Stripe（本番、2026/12/6作成）：価格 price_1UjeMvHXAtJwNAKdMxxCEOKR（lookup_key line_sennin_sub_980、商品 prod_VlAi2RmZvnP9i7）、カスタマーポータル bpc_1UjeN7HXAtJwNAKd7SGljtC8（既定。期間の終わりに解約、支払い方法の変更、請求履歴、解約理由の選択）
+- 先行登録した人へのお知らせ：文面は line-webhook.js の LAUNCH_NOTICE_TEXT。送った人は koi:line:waitlist_notified（2回目以降は送らない）。ボタンは postback subscribe
+- Vercel は Hobby のまま（関数は12個で上限ちょうど。api/ にファイルを増やすとデプロイが失敗するので、増やす時は既存の関数にまとめる）。利益が確かめられたら Pro にする
 
 ### テストモード
 - `chat.html?test=1`：A=サンプルで表示（AIなし）／B=6往復を省略してAIで無料レポート／C=通常。GA4・ログ・下書き保存なし、購入ボタンは決済に進まない

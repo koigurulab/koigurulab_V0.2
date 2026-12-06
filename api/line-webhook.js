@@ -10,6 +10,7 @@
 //   LOG_WEBHOOK_URL（任意）     … 利用の記録をスプシへ（相談の中身は送らない）
 //   LINE_UNLIMITED_HASHES（任意）… 回数の上限をかけない人（スプシの token 列の8文字をカンマ区切り。調整・テスト用）
 //   STRIPE_PRICE_ID_LINE_SUB（任意）… 月額（仙人の相談室）のStripe価格ID。入っていれば月額を案内し、無ければ先行登録のまま
+//   LINE_LAUNCH_NOTICE（任意）… "1" の間だけ、先行登録した人への開始のお知らせ（GET ?notify=waitlist）を送れる。1人に1回だけ
 //
 // 返信は Reply API だけを使う（LINEの通数に数えられない）。Push は使わない。
 // スクショ（画像）は読み解きに使うだけで保存しない。
@@ -847,7 +848,69 @@ async function handleEvent(ev) {
   await logEvent(isImage ? "line_image" : "line_msg", uid, `day=${state.count},total=${state.total}${mode}`);
 }
 
+// ───────── 先行登録した人へのお知らせ（月額の開始） ─────────
+// オーナーが文面を確かめてから LINE_LAUNCH_NOTICE=1 にして、GET /api/line-webhook?notify=waitlist を1回呼ぶ
+// 送った人は koi:line:waitlist_notified に入れ、2回目以降は送らない（何度呼ばれても1人1回）
+const LAUNCH_NOTICE_TEXT =
+  "待たせたのう。先行登録してくれたお主に、一番に知らせに来たぞ。\n\n" +
+  "今日から、仙人の相談室を始めた。\n" +
+  "・月額980円（税込）\n" +
+  "・1日30回まで、わしに相談できる（スクショの読み解きも、この30回の中で使える）\n" +
+  "・話した中身は、ちゃんと覚えておく\n" +
+  "・毎月自動で更新。いつでも解約でき、解約すれば次の更新から請求は止まる（日割りの返金はない）\n\n" +
+  "前は相談し放題と言うておったが、1日30回までにさせてもろうた。すまぬのう。\n" +
+  "無料の1日3回は、これまでどおり使えるから安心してくれ。";
+
+function launchNoticeMessage() {
+  return {
+    type: "flex",
+    altText: "仙人の相談室を始めたぞ（月額980円）",
+    contents: {
+      type: "bubble",
+      body: { type: "box", layout: "vertical", contents: [{ type: "text", text: LAUNCH_NOTICE_TEXT, wrap: true, size: "sm" }] },
+      footer: {
+        type: "box", layout: "vertical",
+        contents: [{ type: "button", style: "primary", color: "#f97373", action: { type: "postback", label: "相談室を見てみる", data: "subscribe", displayText: "相談室を見てみる" } }],
+      },
+    },
+  };
+}
+
+async function notifyWaitlist(req, res) {
+  if (env("LINE_LAUNCH_NOTICE") !== "1") return res.status(404).json({ error: "off" });
+  if (!subEnabled()) return res.status(409).json({ error: "subscription not enabled" });
+  const members = (await redis(["SMEMBERS", "koi:line:waitlist"])) || [];
+  const done = new Set((await redis(["SMEMBERS", "koi:line:waitlist_notified"])) || []);
+  const targets = members.filter((m) => !done.has(m));
+  if (req.query?.dry === "1") return res.status(200).json({ waitlist: members.length, targets: targets.length });
+  let sent = 0;
+  for (let i = 0; i < targets.length; i += 500) {
+    const chunk = targets.slice(i, i + 500);
+    const r = await fetch("https://api.line.me/v2/bot/message/multicast", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env("LINE_CHANNEL_ACCESS_TOKEN")}`, "Content-Type": "application/json", "X-Line-Retry-Key": crypto.randomUUID() },
+      body: JSON.stringify({ to: chunk, messages: [launchNoticeMessage()] }),
+    });
+    if (!r.ok) {
+      console.warn("[LINE] multicast failed", r.status);
+      break;
+    }
+    await redis(["SADD", "koi:line:waitlist_notified", ...chunk]);
+    sent += chunk.length;
+  }
+  await logEvent("line_sub_notice", "notice", `sent=${sent},targets=${targets.length}`);
+  return res.status(200).json({ sent, targets: targets.length });
+}
+
 export default async function handler(req, res) {
+  if (req.method === "GET" && req.query?.notify === "waitlist") {
+    try {
+      return await notifyWaitlist(req, res);
+    } catch (e) {
+      console.warn("[LINE] notify failed", String(e));
+      return res.status(500).json({ error: "failed" });
+    }
+  }
   if (req.method !== "POST") return res.status(200).send("ok"); // LINEの検証やブラウザ確認用
 
   const raw = await readRawBody(req);
