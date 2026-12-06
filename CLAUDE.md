@@ -293,7 +293,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### LINEの仙人（段階2：月額 仙人の相談室 ¥980/月、2026/12/6 実装）
 - 環境変数 STRIPE_PRICE_ID_LINE_SUB を入れた時だけ動く（空なら段階1のまま。先行登録のボタンも残る）
 - 中身：1日30回まで（読み解きも1回）。無料は1日3回、購入者特典は5回のまま。会員が30回に達したら勧誘せず休むよう伝える
-- 無料のお試し（2026/12/6〜）：初めての人だけ3日間（オーナーの判断：7日もあると恋はけっこう動いてしまうので3日）。Checkout の subscription_data.trial_period_days=3、カードは登録してもらう。一度でも入った人は Redis koi:line:sub_trialed（ユーザーIDのハッシュ、消えない）に入れ、2回目からはお試しなし。お試しの終わりが24時間を切ったら、次の返事の頭で1回だけ知らせる（state.sub.trialNoted）。案内・歓迎・解約の文はお試し中かどうかで出し分け
+- 無料のお試し（2026/12/6〜）：初めての人だけ3日間（オーナーの判断：7日もあると恋はけっこう動いてしまうので3日）。Checkout の subscription_data.trial_period_days=3、カードは登録してもらう。一度でも入った人は Redis koi:line:sub_trialed（ユーザーIDのハッシュ、消えない）に入れ、2回目からはお試しなし。お試しの終わる前の知らせは出さない（オーナーの判断）。いつまで無料かは、申し込み画面の条件の文・入った時の歓迎の言葉・「解約」「相談室」と送った時に日時で伝える。案内・歓迎・解約の文はお試し中かどうかで出し分け
 - 申し込みの流れ：無料の3回を使い切る／「相談室」と送る／先行登録のボタン → Stripe Checkout（mode=subscription、custom_text に自動更新と解約の条件、metadata.line_uid_hash）を作り、短いリンク /api/line-sub?t=…（Redis koi:subgo:、23時間）で渡す。同じ日は同じリンクを使い回し、作り直す時は前の画面を expire（二重申し込み防止）
 - 確認は Webhook なし：相談が来た時に、申し込み中なら Checkout Session、会員なら6時間ごとに Subscription を Stripe に聞いて state.sub（id, customer, status, periodEnd, cancelAtEnd）を更新。active / trialing / past_due を会員とみなす。「入ったよ」と送られて記録が無い時は subscriptions/search（metadata の line_uid_hash）で探す
 - 支払い後は line-sub.html?done=1 → 「LINEに戻って『入ったよ』と送る」ボタン（oaMessage）→ 歓迎の言葉

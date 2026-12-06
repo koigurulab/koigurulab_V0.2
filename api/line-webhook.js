@@ -743,11 +743,6 @@ async function handleEvent(ev) {
       return;
     }
     if (change === "activated") subNote = "（相談室に入ってくれてありがとうのう。今日から1日" + SUB_DAILY + "回まで話せるぞ" + (isTrialing(state) ? "。お試しは" + fmtDayTime(state.sub.periodEnd) + "までじゃ" : "") + "）";
-    // お試しの終わりが24時間を切ったら、1回だけ知らせる（続けない人が気づかずに払うことがないように）
-    if (!subNote && isTrialing(state) && !state.sub.cancelAtEnd && !state.sub.trialNoted && state.sub.periodEnd - Date.now() < 24 * 3600e3) {
-      subNote = "（無料のお試しは" + fmtDayTime(state.sub.periodEnd) + "までじゃ。続けない時は、それまでに「解約」と送ってくれ。料金はかからん）";
-      state.sub.trialNoted = true;
-    }
     if (change === "ended") subNote = "（相談室の期間が終わったので、今日からは1日" + FREE_DAILY + "回の無料に戻ったぞ）";
 
     // 「解約」「相談室」など（回数に数えない）
