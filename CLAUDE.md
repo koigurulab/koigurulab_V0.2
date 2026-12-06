@@ -307,6 +307,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - 先行登録した人へのお知らせ：文面は line-webhook.js の LAUNCH_NOTICE_TEXT。送った人は koi:line:waitlist_notified（2回目以降は送らない）。ボタンは postback subscribe
   - 2026/12/6 に先行登録の1人へ送信済み
 - 友だち全員へのお知らせ（2026/12/6 実装）：7月ごろ「気になる」と言ってくれた人（旧ボットが「相談し放題プランを作る」と返していた）にも届けるため、broadcast で全員に。文面は BROADCAST_NOTICE_TEXT、ボタンは「3日間無料で試してみる」（postback subscribe）と「まず無料で話してみる」（message）。通数は届く人数ぶん使い、今月の残りが足りないと失敗する（失敗したら koi:line:broadcast:launch を消して、もう一度送れるように戻す）
+  - 2026/12/6 21:48 に送信済み（友だち66人・ブロック23人、使った通数42。今月の上限200通のうち43通使用）。効果は12/12の週次で、送信後の line_msg と line_sub_active を数える
 - Vercel は Hobby のまま（関数は12個で上限ちょうど。api/ にファイルを増やすとデプロイが失敗するので、増やす時は既存の関数にまとめる）。利益が確かめられたら Pro にする
 
 ### テストモード
