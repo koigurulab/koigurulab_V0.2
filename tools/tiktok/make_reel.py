@@ -1,4 +1,5 @@
-"""カルーセルの8枚（01〜08.jpg, 1080x1920）を、Instagramリール用の約22秒の動画にする。
+"""【使わない：2026/12/7 オーナー判断でリールはやめた。SCHEDULING.md 7.5】
+カルーセルの8枚（01〜08.jpg, 1080x1920）を、Instagramリール用の約22秒の動画にする。
 
 使い方（オーナーPCの device_bash で動く。ffmpeg が必要）:
     python3 tools/tiktok/make_reel.py <01〜08.jpgのあるフォルダ> <出力.mp4>
