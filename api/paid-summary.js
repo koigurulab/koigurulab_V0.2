@@ -1,4 +1,4 @@
-import { modelFor, chatParams, openaiChat } from "./_openai.js";
+import { modelFor, chatParams, openaiJSON } from "./_openai.js";
 
 // 長い生成があるので上限を明示（Vercel の上限 300 秒）
 export const config = { maxDuration: 300 };
@@ -148,10 +148,14 @@ export default async function handler(req, res) {
       },
     };
 
+    // 設計図はふだん45秒前後（約6,000トークン）。110秒で打ち切って1回だけやり直す（最長でも約220秒で返し、関数の上限300秒に届かない）
+    // 出力の上限は16,000（推論の分を足して20,000）。文字数の指定をすべて上限まで書いても収まる
     const M = modelFor("SUMMARY");
-    const openaiRes = await openaiChat({
+    let summaryJson;
+    try {
+      summaryJson = await openaiJSON({
         model: M.model,
-        ...chatParams(M, { temperature: 0.4 }),
+        ...chatParams(M, { maxTokens: 16000, temperature: 0.4 }),
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           {
@@ -169,21 +173,9 @@ export default async function handler(req, res) {
             schema: SUMMARY_SCHEMA,
           },
         },
-    }, { apiKey });
-
-    if (!openaiRes.ok) {
-      const text = await openaiRes.text();
-      return res.status(500).json({ error: "OpenAI API error", status: openaiRes.status, body: text });
-    }
-
-    const data = await openaiRes.json();
-    const raw = data.choices?.[0]?.message?.content || "";
-
-    let summaryJson;
-    try {
-      summaryJson = JSON.parse(raw);
-    } catch {
-      return res.status(500).json({ error: "Failed to parse model JSON", raw });
+      }, { apiKey, timeoutMs: 110000, attempts: 2, label: "paid-summary" });
+    } catch (e) {
+      return res.status(500).json({ error: String(e?.message || e), status: e?.status, body: e?.body });
     }
 
     return res.status(200).json(summaryJson);

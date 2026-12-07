@@ -74,3 +74,42 @@ export async function openaiChat(body, { apiKey, signal } = {}) {
   if (body.max_completion_tokens && body.reasoning_effort === "none") retry.max_completion_tokens = body.max_completion_tokens + REASONING_ROOM;
   return call(retry);
 }
+
+// JSONで返す呼び出し（設計図・付録）を、時間を区切ってやり直す
+//   1回の上限 timeoutMs で打ち切り、5xx・429・時間切れ・JSONが壊れた時は attempts 回までやり直す（400 などはやり直さない）
+//   2026/12/6 に設計図が関数の上限300秒を超えて止まった（原因は特定できず。OpenAIの遅れか、出力の上限なしで書き続けたか）。
+//   どちらでも利用者を5分待たせないように、出力の上限（maxTokens）とあわせて使う
+export async function openaiJSON(body, { apiKey, timeoutMs = 100000, attempts = 2, label = "" } = {}) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const t0 = Date.now();
+    let retryable = true;
+    try {
+      const r = await openaiChat(body, { apiKey, signal: ctrl.signal });
+      const text = await r.text();
+      if (!r.ok) {
+        lastErr = Object.assign(new Error(`OpenAI API error ${r.status}`), { status: r.status, body: text });
+        retryable = r.status >= 500 || r.status === 429;
+      } else {
+        const data = JSON.parse(text);
+        const choice = data.choices?.[0];
+        const raw = choice?.message?.content || "";
+        try {
+          return JSON.parse(raw);
+        } catch {
+          lastErr = Object.assign(new Error(`Failed to parse model JSON (finish_reason=${choice?.finish_reason || "?"})`), { raw });
+        }
+      }
+    } catch (e) {
+      lastErr = e?.name === "AbortError" ? new Error(`timed out after ${timeoutMs}ms`) : e;
+    } finally {
+      clearTimeout(timer);
+    }
+    console.warn(`[openai] ${label} attempt ${i + 1}/${attempts} failed after ${Date.now() - t0}ms: ${String(lastErr?.message || lastErr)}`);
+    if (!retryable) break;
+  }
+  console.error(`[openai] ${label} gave up: ${String(lastErr?.message || lastErr)}`);
+  throw lastErr;
+}

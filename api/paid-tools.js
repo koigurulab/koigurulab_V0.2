@@ -287,7 +287,7 @@ summaryJson:
     const M = modelFor("PAID_TOOLS");
     const openaiRes = await openaiChat({
         model: M.model,
-        ...chatParams(M, { temperature: 0.4 }),
+        ...chatParams(M, { maxTokens: 20000, temperature: 0.4 }), // 上限なしで書き続けて300秒を超えないように（ふだんは40〜60秒）
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: userPrompt },

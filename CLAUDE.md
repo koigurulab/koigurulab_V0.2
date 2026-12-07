@@ -507,6 +507,7 @@ IAP:            expo-in-app-purchases
    - 付録：luna low（42秒・約0.7円）。terra は112秒で一部空欄
    - 1人の購入までの原価：約22円 → 約6円
    - GPT-6 は推論レベル none 以外だと max_completion_tokens に推論分が含まれる。temperature は渡せない（_openai.js の chatParams が自動で切り替える）
+0. **設計図の時間切れ（2026/12/6 14:10 に1回、/api/paid-summary が300秒で止まった）**: 原因は特定できず（Hobbyはログが1時間で消える）。OpenAIの遅れか、出力の上限なしで書き続けたかのどちらか。両方に効くよう、_openai.js の openaiJSON で1回110秒で打ち切って1回やり直す（5xx・429・時間切れ・JSON破損のみ）＋出力の上限16,000（推論込み20,000）。付録（/api/paid-tools）にも上限20,000（推論込み24,000）をつけた。あきらめた時は console.error を出すので get_runtime_errors に残る
 0. **有料APIに決済確認がない**: /api/paid-report と /api/paid-tools は summaryJson さえあれば誰でも呼べる（決済後ページ側はStripeで検証済み）。必要ならAPI側でもsession_idを検証する
 0. **プライバシーポリシー・特商法表記が未掲載**: 相談内容（悩み・心の状態）を /api/log 経由でGoogleスプレッドシートに保存している
 
