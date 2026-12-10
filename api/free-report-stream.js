@@ -2,6 +2,71 @@ import { modelFor, chatParams, openaiChat } from "./_openai.js";
 
 // 長い生成があるので上限を明示（Vercel の上限 300 秒）
 export const config = { maxDuration: 300 };
+
+// 2026/12/11 1:50〜2:00（日本時間）に、この関数が300秒の上限で2回止まった（OpenAIの遅れか、書き続けたかは特定できず）。
+// 上限で止まると通信が切れて画面はエラーになり、購入画面まで進めない。そこで300秒より前に必ず締める：
+//   ・出力の上限（3,000〜4,000字には十分な量）
+//   ・最初の文字が FIRST_TOKEN_MS 来なければ、チャットのモデル（CHAT_MODEL、既定 gpt-6-luna）で1回だけやり直す
+//   ・書き始めてから STALL_MS 止まった時と、始めて DEADLINE_MS たった時は、そこまでで締めて終える（画面は購入画面へ進む）
+export const TIMING = { FIRST_TOKEN_MS: 45000, STALL_MS: 45000, DEADLINE_MS: 270000 };
+const MAX_TOKENS = 10000;
+const CUT_NOTE = "\n\nすまぬのう、今日はどうも筆の進みが遅うて、無料のレポートはここまでじゃ。お主の話はちゃんと受け取っておるぞ。\n";
+const FAIL_NOTE = "すまぬのう、いま仙人の筆がどうにも進まんかった。お主の話はちゃんと受け取っておる。少し時間をおいて開き直すか、下の完全版の目次から続きを見てくれんかのう。\n";
+
+// 1回分のストリーミング。結果は { reason: "done" | "no_first" | "stall" | "deadline" | "http_xxx" | "error", wrote }
+async function streamOnce(reqBody, { apiKey, res, started }) {
+  const ctrl = new AbortController();
+  let wrote = 0;
+  let reason = "";
+  let timer = null;
+  const arm = () => {
+    clearTimeout(timer);
+    const left = TIMING.DEADLINE_MS - (Date.now() - started);
+    const wait = wrote ? TIMING.STALL_MS : TIMING.FIRST_TOKEN_MS;
+    const [ms, why] = left <= wait ? [Math.max(0, left), "deadline"] : [wait, wrote ? "stall" : "no_first"];
+    timer = setTimeout(() => { reason = why; ctrl.abort(); }, ms);
+  };
+  arm();
+  try {
+    const r = await openaiChat(reqBody, { apiKey, signal: ctrl.signal });
+    if (!r.ok || !r.body) {
+      const text = await r.text().catch(() => "");
+      return { reason: `http_${r.status}`, wrote, detail: text.slice(0, 300) };
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return { reason: "done", wrote };
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const part of parts) {
+        const line = part.split("\n").find((l) => l.startsWith("data: "));
+        if (!line) continue;
+        const data = line.slice(6).trim();
+        if (data === "[DONE]") return { reason: "done", wrote };
+        try {
+          const json = JSON.parse(data);
+          const delta = json.choices?.[0]?.delta?.content;
+          if (delta) {
+            res.write(delta);
+            wrote += delta.length;
+            arm();
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch (e) {
+    return { reason: reason || "error", wrote, detail: String(e?.message || e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // /api/free-report-stream.js
 export default async function handler(req, res) {
   try {
@@ -101,57 +166,30 @@ D) しんどさの正体（1〜2文）：このクセが長引かせる理由を
 出力はテキストのみ。
 `.trim();
 
-    const openaiRes = await openaiChat({
-      model: M.model,
-      ...chatParams(M, { temperature: 0.7 }),
+    const makeBody = (m) => ({
+      model: m.model,
+      ...chatParams(m, { temperature: 0.7, maxTokens: MAX_TOKENS }),
       stream: true,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: JSON.stringify(summaryJson, null, 2) },
       ],
-    }, { apiKey });
+    });
 
-    if (!openaiRes.ok || !openaiRes.body) {
-      const text = await openaiRes.text();
-      res.statusCode = 500;
-      res.end(`OpenAI API error: ${openaiRes.status}\n${text}`);
-      return;
+    // まず FREE_REPORT のモデル。最初の文字が来ない・エラーの時だけ、チャットのモデルで1回やり直す
+    const started = Date.now();
+    const models = [M, modelFor("CHAT")];
+    let total = 0;
+    let last = null;
+    for (let i = 0; i < models.length; i++) {
+      last = await streamOnce(makeBody(models[i]), { apiKey, res, started });
+      total += last.wrote;
+      if (last.reason === "done") break;
+      console.error(`[free-report-stream] ${models[i].model} stopped: ${last.reason} after ${Date.now() - started}ms, wrote=${last.wrote}${last.detail ? " " + last.detail : ""}`);
+      if (last.wrote > 0) break; // 書き始めていたら、同じ文章を2回出さないよう、やり直さずに締める
+      if (Date.now() - started > TIMING.DEADLINE_MS - TIMING.FIRST_TOKEN_MS) break; // やり直す時間が無い
     }
-
-    // SSE -> text delta extraction
-    const reader = openaiRes.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() || "";
-
-      for (const part of parts) {
-        const line = part.split("\n").find((l) => l.startsWith("data: "));
-        if (!line) continue;
-
-        const data = line.slice(6).trim();
-        if (data === "[DONE]") {
-          res.end();
-          return;
-        }
-
-        try {
-          const json = JSON.parse(data);
-          const delta = json.choices?.[0]?.delta?.content;
-          if (delta) res.write(delta);
-        } catch {
-          // ignore
-        }
-      }
-    }
-
+    if (last?.reason !== "done") res.write(total > 0 ? CUT_NOTE : FAIL_NOTE);
     res.end();
   } catch (err) {
     console.error("[free-report-stream] error:", err);
