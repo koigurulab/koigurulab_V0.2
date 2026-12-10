@@ -295,14 +295,17 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 ### LINEの仙人（段階2：月額 仙人の相談室 ¥980/月、2026/12/6 実装）
 - 環境変数 STRIPE_PRICE_ID_LINE_SUB を入れた時だけ動く（空なら段階1のまま。先行登録のボタンも残る）
 - 中身：1日30回まで（読み解きも1回）。無料は1日3回、購入者特典は5回のまま。会員が30回に達したら勧誘せず休むよう伝える
-- 無料のお試し（2026/12/6〜）：初めての人だけ3日間（オーナーの判断：7日もあると恋はけっこう動いてしまうので3日）。Checkout の subscription_data.trial_period_days=3、カードは登録してもらう。一度でも入った人は Redis koi:line:sub_trialed（ユーザーIDのハッシュ、消えない）に入れ、2回目からはお試しなし。お試しの終わる前の知らせは出さない（オーナーの判断）。いつまで無料かは、申し込み画面の条件の文・入った時の歓迎の言葉・「解約」「相談室」と送った時に日時で伝える。案内・歓迎・解約の文はお試し中かどうかで出し分け
-- 申し込みの流れ：無料の3回を使い切る／「相談室」と送る／先行登録のボタン → Stripe Checkout（mode=subscription、custom_text に自動更新と解約の条件、metadata.line_uid_hash）を作り、短いリンク /api/line-sub?t=…（Redis koi:subgo:、23時間）で渡す。同じ日は同じリンクを使い回し、作り直す時は前の画面を expire（二重申し込み防止）
+- 無料のお試し（2026/12/10〜 LINEの中で始める。オーナー承認）：初めての人だけ3日間・1日30回（7日もあると恋はけっこう動いてしまうので3日）。上限に達した時・「相談室」と送った時・「相談室を見てみる」のボタンで、お試しの案内（Flex、postback ltrial）を出し、押すとその場で始まる。カードの登録も申し込み画面もいらない。state.ltrial（start, end）と Redis koi:line:sub_trialed（ユーザーIDのハッシュ、消えない）に記録し、2回目はなし。終わったら1日3回に戻るだけでお金はかからない。最後の日（残り24時間を切った日）はその日の最初の返事で一言、終わった後の最初の1回で無料に戻ったと伝える（どちらも返事の中で、プッシュは使わない）。お試し中の「相談室」は状態＋「今すぐ申し込む」（postback subnow、申し込むとその日から月額）、「解約」はお金がかからないと伝える
+  - 変えた理由：12/6〜12/10に Stripe でカード登録つきの3日間無料を3人に案内して、申し込み0人。外の申し込み画面とカード入力の手前で離れていると見た。失うもの：解約を忘れた人からの980円（カードなしでは、自分で申し込んだ人からしか入らない）。Stripe 側でカード不要のお試しにする案は、申し込み画面が残り、終わると自動で解約になってカードを入れてもらう知らせ（プッシュ）が要るので見送り
+  - 前の仕組み（12/6〜12/10、Checkout に trial_period_days=3・カード必須）のコードは、Stripe の trialing の人のために残してある（歓迎の言葉・「解約」の時の日時）。申し込み画面にはもうお試しをつけない
+- 申し込みの流れ：お試しを使った人（または前に入った人）が上限に達する／「相談室」と送る／「今すぐ申し込む」 → Stripe Checkout（mode=subscription、お試しなし、custom_text に自動更新と解約の条件、metadata.line_uid_hash）を作り、短いリンク /api/line-sub?t=…（Redis koi:subgo:、23時間。値は {u: URL, h: ハッシュ}）で渡す。開いた時に line-sub.js が line_sub_open を記録する。同じ日は同じリンクを使い回し、作り直す時は前の画面を expire（二重申し込み防止）
 - 確認は Webhook なし：相談が来た時に、申し込み中なら Checkout Session、会員なら6時間ごとに Subscription を Stripe に聞いて state.sub（id, customer, status, periodEnd, cancelAtEnd）を更新。active / trialing / past_due を会員とみなす。「入ったよ」と送られて記録が無い時は subscriptions/search（metadata の line_uid_hash）で探す
 - 支払い後は line-sub.html?done=1 → 「LINEに戻って『入ったよ』と送る」ボタン（oaMessage）→ 歓迎の言葉
 - 解約：「解約」と送ると Stripe のカスタマーポータルのリンク（期間の終わりに解約、支払い方法の変更）。ポータルが作れない時はメールで受ける。日割りの返金なし
 - Stripe が落ちていても相談は止めない（確認に失敗したら前の状態のまま）
-- スプシ：line_sub_click（from=limit/command/subscribe/waitlist、お試しつきは ,trial=1）、line_sub_active（お試しで入った時は trial=1）、line_sub_end（status=）、line_sub_portal、line_limit に offer=1 / sub=1
+- スプシ：line_trial_offer（from=limit/command/subscribe/waitlist）、line_trial_start（from=button）、line_trial_end、line_msg に ,ltrial=1（お試し中）、line_sub_click（月額の案内を出した時。from=limit/command/subscribe/waitlist/trial_used/trial_now）、line_sub_open（申し込み画面を開いた時、2026/12/10〜）、line_sub_active（Stripeのお試しで入った時は trial=1）、line_sub_end（status=）、line_sub_portal、line_limit に offer=trial（お試しを案内）/ offer=1（月額を案内）/ ltrial=1 / sub=1
 - 段階2の成功指標：上限に達した人のうち申し込んだ人 5%以上、M1→M2 継続 60%以上
+- お試しの成功指標（2026/12/10〜）：上限に達した人のうちお試しを始めた人 50%以上、お試しを始めた人のうち終わった後に月額を申し込んだ人 10%以上。週次でスプシの line_limit・line_trial_start・line_sub_open・line_sub_active を人数で数える。だめなら：お試しは始まるのに申し込み0 → 初月を安くする案、お試しすら始まらない → 上限の時の案内の文を見直す
 - 特商法（tokushoho.html）とプライバシーポリシーに月額の項目を追加済み
 - Stripe（本番、2026/12/6作成）：価格 price_1UjeMvHXAtJwNAKdMxxCEOKR（lookup_key line_sennin_sub_980、商品 prod_VlAi2RmZvnP9i7）、カスタマーポータル bpc_1UjeN7HXAtJwNAKd7SGljtC8（既定。期間の終わりに解約、支払い方法の変更、請求履歴、解約理由の選択）
 - 先行登録した人へのお知らせ：文面は line-webhook.js の LAUNCH_NOTICE_TEXT。送った人は koi:line:waitlist_notified（2回目以降は送らない）。ボタンは postback subscribe
@@ -311,6 +314,10 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
   - 2026/12/6 21:48 に送信済み（友だち66人・ブロック23人、使った通数42。今月の上限200通のうち43通使用）。効果は12/12の週次で、送信後の line_msg と line_sub_active を数える
   - 送信のリクエストID：8242fd60-534d-4485-96c9-b09e024acbb0。数字は GET /api/line-webhook?notify=stats&req=（このID）で見る（届いた数・開いた人・リンクを押した人・前日の友だち数とブロック数）。LINEの集計は翌日以降、20人未満は null。ボタン（postback）を押した数はLINEでは数えられないので、スプシの line_sub_click（from=subscribe）と line_start_tap で数える。12/6 23:18時点で、3日間無料のボタンから作られた申し込み画面は0件
 - Vercel は Hobby のまま（関数は12個で上限ちょうど。api/ にファイルを増やすとデプロイが失敗するので、増やす時は既存の関数にまとめる）。利益が確かめられたら Pro にする
+
+### Webのファネル（週次、2026/12/10 オーナーが任せた）
+- GA4（恋ぐるラボ G-PMRW6LK7YG）の「データ探索 → 目標到達プロセス」に、view_lp → click_start_free → chat_view → intake_complete → free_report_shown → paywall_shown → begin_checkout → purchase を順に並べて保存し（名前：週次ファネル）、毎週7日分を前の週と並べて、一番落ちている段を見る。10秒診断（start.html）は view_start → select_mbti → show_quick_result → click_continue → chat_view
+- まだ作れていない（12/10はMacがつながっていなかった）。Macと内蔵ブラウザがつながった時に作る。GA4が使いにくければ、VercelのWeb Analyticsをオンにする案（主要イベントだけ）
 
 ### テストモード
 - `chat.html?test=1`：A=サンプルで表示（AIなし）／B=6往復を省略してAIで無料レポート／C=通常。GA4・ログ・下書き保存なし、購入ボタンは決済に進まない
