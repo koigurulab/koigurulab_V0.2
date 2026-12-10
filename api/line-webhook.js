@@ -266,7 +266,7 @@ async function createSubLink(state, uid) {
     client_reference_id: `line_${h}`,
     metadata: { source: "line_sub", line_uid_hash: h },
     subscription_data: { metadata: { source: "line_sub", line_uid_hash: h }, trial_period_days: trial ? SUB_TRIAL_DAYS : undefined },
-    payment_method_collection: "always", // お試しでもカードを登録してもらう
+    payment_method_collection: "always", // 申し込む時はカードを登録してもらう（お試しはLINEの中なので、ここには来ない）
     success_url: `${APP_URL}/line-sub.html?done=1${trial ? "&trial=1" : ""}`,
     cancel_url: `${APP_URL}/line-sub.html?cancel=1`,
     locale: "ja",
