@@ -306,6 +306,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - スプシ：line_trial_offer（from=limit/command/subscribe/waitlist）、line_trial_start（from=button）、line_trial_end、line_msg に ,ltrial=1（お試し中）、line_sub_click（月額の案内を出した時。from=limit/command/subscribe/waitlist/trial_used/trial_now）、line_sub_open（申し込み画面を開いた時、2026/12/10〜）、line_sub_active（Stripeのお試しで入った時は trial=1）、line_sub_end（status=）、line_sub_portal、line_limit に offer=trial（お試しを案内）/ offer=1（月額を案内）/ ltrial=1 / sub=1
 - 段階2の成功指標：上限に達した人のうち申し込んだ人 5%以上、M1→M2 継続 60%以上
 - お試しの成功指標（2026/12/10〜）：上限に達した人のうちお試しを始めた人 50%以上、お試しを始めた人のうち終わった後に月額を申し込んだ人 10%以上。週次でスプシの line_limit・line_trial_start・line_sub_open・line_sub_active を人数で数える。だめなら：お試しは始まるのに申し込み0 → 初月を安くする案、お試しすら始まらない → 上限の時の案内の文を見直す
+  - 2026/12/11 12:15 にオーナーが本番のLINEでお試しを試し、案内のカード → ボタン → 開始の返事まで動くのを確かめた。このお試し開始の1件はテストなので数えない
 - 特商法（tokushoho.html）とプライバシーポリシーに月額の項目を追加済み
 - Stripe（本番、2026/12/6作成）：価格 price_1UjeMvHXAtJwNAKdMxxCEOKR（lookup_key line_sennin_sub_980、商品 prod_VlAi2RmZvnP9i7）、カスタマーポータル bpc_1UjeN7HXAtJwNAKd7SGljtC8（既定。期間の終わりに解約、支払い方法の変更、請求履歴、解約理由の選択）
 - 先行登録した人へのお知らせ：文面は line-webhook.js の LAUNCH_NOTICE_TEXT。送った人は koi:line:waitlist_notified（2回目以降は送らない）。ボタンは postback subscribe
@@ -398,6 +399,7 @@ Free Report → Purchase CVR: 11.0%
   - ブランチ・確認用の公開版・下書き・分析・ドキュメント
 - 必ずOKを待つ：お金を使うこと（プランの格上げ・広告など）、値段やプランの変更、Stripeの商品の変更、LINEの一斉送信・プッシュ、決済と生成の流れ（api/ の決済・生成、chat.html の対話と購入画面、paid-success.html、line-webhook.js の月額の部分）の変更、新しいアカウントを作ること、データの削除
 - 安全確認の仕組みが止めた操作は無理に進めず、OKリストに入れる
+- オーナーへの報告・チャットはふつうの口調で書く（2026/12/11 オーナーの指示）。仙人の言葉（わし、お主、〜じゃ）はサイト・LINE・投稿の文章だけに使う
 - やらない：暗号資産の採掘（Vercelの規約で禁止、2026年は採算割れ）、売買Bot（Claudeは売買を実行しない）
 
 ---
