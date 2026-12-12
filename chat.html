@@ -633,6 +633,9 @@
     }
     .chat-send-btn:hover { background: var(--accent-dark); }
     .chat-send-btn[disabled] { opacity: 0.6; cursor: default; }
+    /* 選択肢を選んだ後：送信を押せば答えになることを目立たせる */
+    .chat-send-btn.is-ready { outline: 3px solid var(--accent); outline-offset: 2px; animation: sendReady 1.2s ease-in-out 2; }
+    @keyframes sendReady { 50% { transform: scale(1.08); } }
 
     /* ── セッション復元バー ── */
     .restore-bar {
@@ -800,6 +803,15 @@ function parseReplyOptions(reply) {
   return opts.length >= 2 ? opts : [];
 }
 
+// 選択肢を選ぶ（送らない）。同じ並びの他の選択は外し、入力欄に答えを入れて、送信を目立たせる
+function selectChoice(btn, value) {
+  choicesWrap.querySelectorAll("button.choice").forEach(b => b.classList.remove("is-selected"));
+  btn.classList.add("is-selected");
+  freeInput.value = value;
+  sendBtn.classList.add("is-ready");
+  stepHint.textContent = "これでよければ『送信』を押すのじゃ。選び直してもよいぞ。";
+}
+
 function showReplyOptions(reply) {
   choicesWrap.innerHTML = "";
   const opts = parseReplyOptions(reply);
@@ -821,13 +833,12 @@ function showReplyOptions(reply) {
         stepHint.textContent = "下の入力欄に、お主の言葉で書いて送信するのじゃ。";
         return;
       }
-      freeInput.value = `${o.n}. ${o.text}`;
-      sendFree();
+      selectChoice(btn, `${o.n}. ${o.text}`);
     });
     choicesWrap.appendChild(btn);
   });
   choicesWrap.classList.remove("is-hidden");
-  stepHint.textContent = "番号を押して答えられるぞ。自分の言葉で書いてもよい。";
+  stepHint.textContent = "番号を選んで『送信』を押すのじゃ。自分の言葉で書いてもよい。";
 }
 
 // 無料レポートの見出し（【…】で始まる行）とタイトルを目立たせる。文字の中身は変えない
@@ -1033,7 +1044,7 @@ const profile = {
   selfMBTI:"", selfLove:"",
   targetGender:"", targetMBTI:"", targetLove:"",
   ageRange:"", status:"", relation:"",
-  meeting:"", known:"", contact:"",
+  meeting:"", known:"",
   worry:"", mental:"",
   style:"1"
 };
@@ -1054,7 +1065,6 @@ const steps = [
   { key:"relation",    kind:"choice", ask:`相手との関係は？（交際の長さなどは下に書いてもよいぞ）`, choices:["片思い","いい感じ（付き合う前）","付き合っている","別れた・復縁したい","その他（下に書く）"] },
   { key:"meeting",     kind:"choice", ask:`出会い方は？`,                                     choices:MEETING },
   { key:"known",       kind:"choice", ask:`知り合ってどれくらいじゃ？`,                       choices:["1ヶ月未満","1〜3ヶ月","3〜6ヶ月","半年〜1年","1年以上"] },
-  { key:"contact",     kind:"input",  ask:`連絡頻度と、どちらからが多い？（例：2〜3日に1回／送るのは：自分からが多い）` },
   { key:"worry",       kind:"input",  ask:`いちばん悩んでいるポイントを3行くらいでそのまま書いてくれ。詳細であればあるほど、わしは相談に乗りやすいぞ` },
   { key:"mental",      kind:"choice", ask:`今の心の状態は？近いものを選ぶか、下に書いてくれ`,   choices:["不安はあるが日常は回っている","夜に考えすぎてしんどい","かなりつらい","落ち着いて整理したい"] },
   { key:"style",       kind:"choice", ask:`相談スタイルを選んでくれ。`, choices:["1) もやもや整理したい","2) 今後のアクションを決めたい"] }
@@ -1454,7 +1464,6 @@ MBTI説明: ${dMbti ? dMbti.summary : "情報なし"}
     relation:    `了解じゃ。`,
     meeting:     `うむ。`,
     known:       `ふむふむ。`,
-    contact:     `受け取った。`,
     worry:       `うむ…後ほどここを深掘りしよう。`,
     mental:      `なるほどのう。`,
     style:       (value.startsWith("2")
@@ -1470,6 +1479,7 @@ MBTI説明: ${dMbti ? dMbti.summary : "情報なし"}
 function showAsk(){
   choicesWrap.innerHTML = "";
   freeInput.value = "";
+  sendBtn.classList.remove("is-ready");
   const s = steps[idx];
 
   // 診断ページで選んだMBTIがあれば、聞き直さずにそのまま回答する
@@ -1500,15 +1510,13 @@ function showAsk(){
     stepHint.textContent = "下の入力欄に書いて『送信』じゃ。";
     return;
   }
-  // いったん同じchoices内の選択状態をリセット
-  choicesWrap.querySelectorAll("button.choice").forEach(b => b.classList.remove("is-selected"));
-  // 押したボタンだけ選択状態に
-  btn.classList.add("is-selected");
-  onAnswer(label);
+  // 押しただけでは送らない（押し間違えたら選び直せる）。入力欄に入れて、送信で答えにする
+  selectChoice(btn, label);
+  track('select_choice', { key: s.key });
 });
       choicesWrap.appendChild(btn);
     });
-    stepHint.textContent = "選択肢を押すか、下の自由入力でも回答できるぞ。";
+    stepHint.textContent = "選んでから『送信』を押すのじゃ。下に自分で書いてもよいぞ。";
   } else {
     stepHint.textContent = "下の入力欄に書いて『送信』じゃ。";
   }
@@ -2085,6 +2093,7 @@ function saveDraft(phase, paywallToken) {
     localStorage.setItem(DRAFT_KEY, JSON.stringify({
       phase,
       idx,
+      stepKey: (steps[idx] && steps[idx].key) || null,
       profile: { ...profile },
       history: history.map(m => ({ role: m.role, content: m.content })),
       displayLog: displayLog.map(m => ({ role: m.role, text: m.text })),
@@ -2131,6 +2140,14 @@ function restoreFromDraft(draft) {
   (draft.history || []).forEach(m => history.push({ role: m.role, content: m.content }));
   freeTurnsDone = draft.freeTurnsDone || 0;
   idx = draft.idx || 0;
+  {
+    // 2026/12/12 に連絡頻度（contact）の質問を外した。前の下書きは旧の並びの番号なので、名前で付け直す
+    const OLD_KEYS = ["name","gender","selfMBTI","selfLove","targetGender","targetMBTI","targetLove","ageRange","status","relation","meeting","known","contact","worry","mental","style"];
+    let key = draft.stepKey || (draft.phase === "intake" ? OLD_KEYS[idx] : null);
+    if (key === "contact") key = "worry";
+    const j = key ? steps.findIndex(st => st.key === key) : -1;
+    if (j >= 0) idx = j;
+  }
 
   // ── 復元バー表示（「最初からやり直す」ボタン付き）──
   const bar = document.createElement("div");
@@ -2678,6 +2695,7 @@ async function sendFree(){
 
   const text = freeInput.value.trim();
   if (!text) return;
+  sendBtn.classList.remove("is-ready");
 
   // インテーク中
   if (idx < steps.length){
@@ -2772,7 +2790,7 @@ const TEST_PROFILE = {
   name: "テスト", gender: "女性", selfMBTI: "ISFJ", selfLove: "忠犬ハチ公",
   targetGender: "男性", targetMBTI: "ENTP", targetLove: "ボス猫",
   ageRange: "20〜22", status: "大学生", relation: "片思い", meeting: "その他",
-  known: "3〜6ヶ月", contact: "2〜3日に1回／送るのは：自分からが多い",
+  known: "3〜6ヶ月",
   worry: "バイト先の先輩が好き。前はLINEの返信が早かったのに、最近は遅くて、3日前に送ったLINEが既読のまま返ってこない。何か気に障ることを言ったのか不安で、夜に考えすぎてしまう。",
   mental: "不安はあるが日常は回る", style: "1"
 };
