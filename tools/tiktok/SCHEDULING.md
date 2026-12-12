@@ -108,3 +108,14 @@ python3 tools/tiktok/make_ig.py "<投稿用>/N週目" "<投稿用>/N週目_Insta
 - Instagram：プロフィールで JS `svg[aria-label="新しい投稿"]` の親を click →「投稿」の要素を JS で click → ダイアログの input に aria-label → `read_page(interactive, max_chars=100)` の後 `read_page(ref_id=ref_35)` で `ref_42`。
   - 比率 (448,655) → 4:5 (470,551) → 次へ (942,108) → 次へ (1112,108) → キャプション (940,200) → 日時指定 (1090,610) → 下へ3スクロール → 日付 (964,490)。カレンダーの行は 12/6〜12/12 が y=314（x は 日856 月902 火948 水994 木1038 金1084）、12/5 は (1130,274)。→ 投稿日時を指定 (1078,108)。
 - 占いばあやの18枚は合計3.8MBを超えるので、JPEG画質を70〜80に落としてから渡す。
+
+## 13. X（@koigurulab、2026/12/12〜）
+- 毎日1本。TikTokの20:00の投稿と同じ題材・同じ画像（Instagram用4:5の 06.jpg＝本音のスライド）を1枚、その日の21:00に予約する。22:30の復縁はXに出さない。原稿は `x_posts_week<N>.py`。
+- 型：題名 → ✔3つ（画像と別の項目）→ 仙人の一言 → 「〇〇のお主、当てはまるのはいくつ？」などの問いかけ → `#タイプ #MBTI`。280以内（日本語・✔は1字2、改行は1）。本文にリンクは入れない（プロフィールのリンク start.html?utm_source=x に任せる）。
+- 恋愛仙人のChrome（deviceId dc2457e4）でXにログイン済み。画面 1176x1031 の時の手順：
+  1. `https://x.com/compose/post` を開き、find「file input inside the Create post dialog」で出る2つ目の file-input に file_upload（画像は /home/claude/up/x/ に置く）。
+  2. ダイアログの textbox を押して本文を type（改行はそのまま）。ハッシュタグの候補が出るので、本文の1行目 (560,322) を押して閉じる。
+  3. JS `document.querySelector('[role=dialog] [aria-label="Schedule post"]').click()` で予約の画面を出す。
+  4. カレンダーで日付を押す（12/13〜12/19 の行が y≈780、x は 日603 月635 火667 水698 木730 金762 土793）。時刻欄の「時」の部分 (851,675) を押して `2100` と打つ（欄をトリプルクリックして打つと分に入ってしまう）。zoom で 21:00 を確かめて Schedule (896,923)。
+  5. JS でダイアログの文字に「Will send on <曜日>, Dec <日>, 2026 at 9:00 PM」と本文、画像1枚があるのを確かめ、ダイアログの Schedule ボタン（innerText が Schedule）を JS で click。
+  6. 全部終わったら `https://x.com/compose/post/unsent/scheduled` で日時と題名を確かめ、タブを閉じる。
