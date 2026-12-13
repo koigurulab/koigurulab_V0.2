@@ -429,7 +429,7 @@
     /* ===== PDF保存（印刷）用：余計なUIを消す ===== */
     @media print{
       body{ background:#fff !important; }
-      .subnote, .hero, #status, #actions, .metaRow, .appendix-section-title { display:none !important; }
+      .subnote, .hero, #status, #actions, #lineCard, .metaRow, .appendix-section-title { display:none !important; }
       .appendix-section{ border:none !important; padding:0 !important; }
       .card{
         border: none !important;
@@ -511,12 +511,12 @@
         </span>
       </div>
 
+      <div id="lineCard" class="line-card" hidden></div>
+
       <nav id="toc" class="toc" aria-label="目次"></nav>
       <pre id="out"></pre>
 
       <div id="appendix" class="appendix"></div>
-
-      <div id="lineCard" class="line-card" hidden></div>
 
       <div class="actions" id="actions">
         <button class="btn" id="retry">もう一度生成する</button>
@@ -998,11 +998,11 @@
     card.hidden = false;
     card.innerHTML =
       '<div class="line-card-head"><img src="./assets/senin_320.webp" alt="">' +
-      '<div><div class="line-card-title">このレポートを読んだわしに、LINEで続きを相談せんか</div>' +
-      '<div class="line-card-sub">あの人から来たLINEのスクショを送れば、脈の温度と、すぐ使える返し方も考えるぞ</div></div></div>' +
-      '<div class="line-card-perk">🎁 買ってくれたお礼に、30日間は1日5回まで相談できる（ふつうは1日3回）</div>' +
-      '<button type="button" class="line-card-btn" id="lineCardBtn">💬 LINEで仙人に続きを相談する</button>' +
-      '<div class="line-card-note" id="lineCardNote">レポートの要点を合言葉で引き継ぐから、説明し直さなくてよいぞ（引き継ぎのため7日間だけサーバーに保存）</div>';
+      '<div><div class="line-card-title">この完全版、LINEに保存せんか</div>' +
+      '<div class="line-card-sub">合言葉を送れば、本文と付録をわしがLINEに届ける。ページを閉じても、スマホを替えても、いつでも読み返せるぞ</div></div></div>' +
+      '<div class="line-card-perk">🎁 買ってくれたお礼に、LINEの仙人の相談室を3日間ひらく（1日30回、初めての人）。そのあとも30日間は1日5回まで相談できる</div>' +
+      '<button type="button" class="line-card-btn" id="lineCardBtn">💬 LINEにレポートを保存する</button>' +
+      '<div class="line-card-note" id="lineCardNote">届けるため、レポートを合言葉と一緒に7日間だけサーバーに保存し、届けたら消すぞ</div>';
     const btn = document.getElementById("lineCardBtn");
     const note = document.getElementById("lineCardNote");
     const LINE_ID = "@255gxttc";
@@ -1027,6 +1027,13 @@
             summary: { title: sj.title, opening_current_position: sj.opening_current_position, partner_key_traits: sj.partner_key_traits },
             dialog,
             paid: { session_id: sessionId, tier },
+            report: {
+              kind: "paid",
+              tier,
+              title: sj.title || "",
+              text: (loadSavedReport(token)?.text || document.getElementById("out")?.textContent || "").trim(),
+              appendix: (document.getElementById("appendix")?.innerText || "").trim(),
+            },
           }),
         });
         if (r.ok) { const j = await r.json(); code = j.code || ""; perk = !!j.perk; }
@@ -1040,7 +1047,7 @@
       if (code) {
         link.href = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_ID)}/?${encodeURIComponent("合言葉 " + code)}`;
         link.textContent = "LINEを開いて合言葉を送る";
-        note.textContent = `合言葉：${code}　LINEで仙人に送ると、レポートの続きから話せるぞ（7日間有効）` + (perk ? "。購入のお礼も、この合言葉で受け取れる" : "");
+        note.textContent = `合言葉：${code}　LINEで仙人に送ると、完全版が届くぞ（7日間有効）` + (perk ? "。購入のお礼も、この合言葉で受け取れる" : "");
         if (typeof gtag === "function") gtag("event", "line_handoff_code", { location: "paid", perk });
       } else {
         link.href = `https://line.me/R/ti/p/${LINE_ID}`;
@@ -1057,7 +1064,7 @@
     const t = document.getElementById("pageTitle");
     if (t) t.textContent = "お主の完全版じゃ";
     const h = document.getElementById("progress-copy");
-    if (h) h.innerHTML = "できあがったぞ。焦らず、気になる章から読んでいけばよい。<br>この端末なら、あとから開いても読み返せる。ほかの端末で読むなら、下のボタンでPDFかTXTに保存しておくのじゃ。<br><a class=\"line-jump\" href=\"#lineCard\">読み終えたら、LINEでわしに続きを相談できるぞ（購入のお礼つき）</a>";
+    if (h) h.innerHTML = "できあがったぞ。焦らず、気になる章から読んでいけばよい。<br>この端末なら、あとから開いても読み返せる。ほかの端末でも読みたいなら、すぐ下のボタンでLINEに保存しておくのがおすすめじゃ（PDFやTXTの保存は一番下）。";
   }
 
   function escHtml(str) {
