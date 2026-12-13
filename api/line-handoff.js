@@ -1,6 +1,7 @@
 // api/line-handoff.js
 // Webの相談を、LINEの仙人に引き継ぐための合言葉を作る
-// 相談の要点だけを7日間サーバーに置き、LINEで合言葉が送られたら仙人の記憶に移して消す
+// 相談の要点（と、2026/12〜はレポートの本文・付録）を7日間サーバーに置き、LINEで合言葉が送られたら
+// 仙人の記憶に移し、レポートはLINEに届けてから消す（届けた後の付録の残りだけ、受け取りボタン用に30日置く）
 
 import crypto from "crypto";
 
@@ -29,6 +30,8 @@ const PERK_DAYS = 30;
 const PERK_DAILY = 5;
 const PERK_MAX_CODES = 3; // 1つの購入で特典つきの合言葉を作れる回数（作り直し用に少し余裕をもたせる）
 const TIER_BY_AMOUNT = { 480: "480", 980: "980", 1980: "1980", 3980: "3980" };
+const REPORT_MAX = 24000;   // 完全版は約1.3万字。余裕をみて切る
+const APPENDIX_MAX = 16000; // 付録（LINEテンプレ・判定表など）
 
 async function verifyPurchase(sessionId) {
   const key = (process.env.STRIPE_SECRET_KEY || "").trim();
@@ -51,7 +54,7 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   if (!REDIS_URL || !REDIS_TOKEN) return res.status(503).json({ error: "storage not ready" });
 
-  const { profile = {}, summary = {}, dialog = [], paid = null } = req.body || {};
+  const { profile = {}, summary = {}, dialog = [], paid = null, report = null } = req.body || {};
 
   // 購入者特典（決済後のレポート画面から来た時だけ）
   let perk = null;
@@ -81,14 +84,28 @@ export default async function handler(req, res) {
     .slice(-6)
     .map((m) => ({ role: m.role, content: cut(m.text, 600) }));
 
+  // LINEに保存するレポート（無料レポート、または完全版と付録）。LINEの1通は5,000字までなので、届ける側で分ける
+  let keepReport = null;
+  if (report && typeof report.text === "string" && report.text.trim()) {
+    const kind = report.kind === "paid" ? "paid" : "free";
+    keepReport = {
+      kind,
+      title: cut(report.title, 80),
+      text: cut(report.text, REPORT_MAX),
+      appendix: kind === "paid" ? cut(report.appendix, APPENDIX_MAX) : "",
+      tier: kind === "paid" ? cut(perk?.tier || report.tier, 8) : "",
+      verified: kind === "paid" && !!perk, // 支払いを確かめられた時だけ、お礼（相談室のお試し）をつける
+    };
+  }
+
   let code = "";
   for (let i = 0; i < 5; i++) {
     code = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
-    const ok = await redis(["SET", `koi:handoff:${code}`, JSON.stringify({ profile: keepProfile, webSummary, dialog: keepDialog, perk, createdAt: new Date().toISOString() }), "EX", String(TTL), "NX"]);
+    const ok = await redis(["SET", `koi:handoff:${code}`, JSON.stringify({ profile: keepProfile, webSummary, dialog: keepDialog, perk, report: keepReport, createdAt: new Date().toISOString() }), "EX", String(TTL), "NX"]);
     if (ok === "OK") break;
     code = "";
   }
   if (!code) return res.status(500).json({ error: "could not create code" });
 
-  return res.status(200).json({ code, perk: !!perk });
+  return res.status(200).json({ code, perk: !!perk, report: !!keepReport });
 }

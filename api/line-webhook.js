@@ -13,6 +13,9 @@
 //   LINE_LAUNCH_NOTICE（任意）… "1" の間だけ、先行登録した人への開始のお知らせ（GET ?notify=waitlist）を送れる。1人に1回だけ。
 //                               友だち全員への送信の下見（GET ?notify=all&dry=1：友だち数と今月の残り通数）もこの間だけ
 //   LINE_BROADCAST_NOTICE（任意）… "1" の間だけ、友だち全員へ相談室のお知らせ（GET ?notify=all）を送れる。1回だけ
+//   LINE_REPORT_SAVE（任意）… "1" で友だち追加の挨拶を新しい形（合言葉でレポートを届ける・MBTIは聞かない）にする。
+//                             空の間は、LINE_UNLIMITED_HASHES の人（オーナーのテスト用）だけが新しい挨拶になる。
+//                             合言葉でレポートを届ける動きは、Webからレポートつきの合言葉が来た時だけ動くので、この設定とは関係ない
 //
 // 返信は Reply API だけを使う（LINEの通数に数えられない）。Push は使わない。
 // スクショ（画像）は読み解きに使うだけで保存しない。
@@ -523,6 +526,82 @@ const GREETING =
 const READ_BUTTON = { type: "action", action: { type: "message", label: "📷 あの人のLINEを読み解く", text: "📷 あの人のLINEを読み解く" } };
 const GREETING_QUICK = [READ_BUTTON, ...choiceQuick(["悩みを聞いてほしい"])];
 
+// ───────── レポートをLINEに保存する（2026/12〜） ─────────
+// Webの「LINEに保存」から来た合言葉には、レポートの本文（と完全版は付録）がついてくる。
+// 合言葉への返事（Reply API、通数を使わない）で数通に分けて届け、最後に質問とボタン3つで最初の相談を始める。
+// 1回の返事は5通まで、1通は5,000字まで。入りきらない本文の残りと付録は、ボタン（postback queue）で別に渡す（30日置く）
+const REPORT_SAVE_ON = () => env("LINE_REPORT_SAVE") === "1"; // 友だち追加の挨拶を新しくする（Webの入口を出すのと同時に1にする）
+const LINE_CHUNK = 4500;
+const QUEUE_TTL = 60 * 60 * 24 * 30;
+const queueKey = (uid) => `koi:line:q:${userHash(uid)}`;
+function splitForLine(text, max = LINE_CHUNK) {
+  const out = [];
+  let cur = "";
+  for (const line of String(text || "").replace(/\r\n/g, "\n").split("\n")) {
+    const add = cur ? cur + "\n" + line : line;
+    if (add.length <= max) { cur = add; continue; }
+    if (cur) out.push(cur);
+    let rest = line;
+    while (rest.length > max) { out.push(rest.slice(0, max)); rest = rest.slice(max); }
+    cur = rest;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map((t) => t.replace(/^\n+|\n+$/g, "")).filter((t) => t.trim());
+}
+const GREETING_V2 =
+  "よう来たのう。わしは恋愛仙人じゃ。\n\n" +
+  "Webでレポートを読んだ者は、合言葉をそのまま送ってくれ。レポートをここに届けるぞ。LINEに残るから、いつでも読み返せる。\n\n" +
+  "初めての者は、今の悩みをそのまま送ってくれればよい。1日3回までは無料じゃ。あの人から来たLINEのスクショを送れば、脈の温度と返し方も考えるぞ。\n\n" +
+  "※わしはAIの仙人じゃ。お医者さんやカウンセラーの代わりにはならんから、そこは覚えておいてくれ。";
+const REPORT_QUESTION = "読んでみて、一番気になったのはどこじゃ？ ボタンで選んでも、自分の言葉で送ってくれてもよいぞ。";
+const REPORT_CHOICES = ["あの人の気持ちが知りたい", "次に送るLINEを考えたい"];
+const queueButton = (label) => ({ type: "action", action: { type: "postback", label, data: "queue", displayText: label } });
+function reportQuick(queueLabel) {
+  return [...choiceQuick(REPORT_CHOICES), READ_BUTTON, ...(queueLabel ? [queueButton(queueLabel)] : [])];
+}
+// 合言葉で届けるメッセージを作る（返す配列は5通まで）。入りきらない分は queue に入れて返す
+function buildReportDelivery(h, { name, trialNote, perkNote, freeNote }) {
+  const r = h.report;
+  const paid = r.kind === "paid";
+  const head = paid
+    ? `${name}待っておったぞ。完全版を、ここに届けておく。LINEに残るから、ほかの端末でもいつでも読み返せるぞ。`
+    : `${name}待っておったぞ。約束どおり、お主の無料レポートをここに置いておく。LINEに残るから、いつでも読み返せるぞ。`;
+  const notes = [trialNote, perkNote].filter(Boolean).join("\n\n");
+  const chunks = splitForLine(r.text);
+  const now = chunks.slice(0, 3);
+  const rest = chunks.slice(3);
+  const appx = paid && r.appendix ? splitForLine("【付録】\n" + r.appendix) : [];
+  const queue = [...rest, ...appx];
+  const label = rest.length ? "続きを受け取る" : appx.length ? "付録を受け取る" : "";
+  const howTo = label ? `（${rest.length ? "続きと付録" : "付録"}は、下の「${label}」か、「${rest.length ? "続き" : "付録"}」と送れば届けるぞ）` : "";
+  const closing = [REPORT_QUESTION, howTo, freeNote].filter(Boolean).join("\n\n");
+  const messages = [
+    textMsg(notes ? `${head}\n\n${notes}` : head),
+    ...now.map((t) => textMsg(t)),
+    textMsg(closing, reportQuick(label)),
+  ];
+  return { messages, queue };
+}
+async function setQueue(uid, queue) {
+  if (queue.length) await setJSON(queueKey(uid), { items: queue, at: Date.now() }, QUEUE_TTL);
+  else await redis(["DEL", queueKey(uid)]);
+}
+// 「続きを受け取る」「付録を受け取る」：残りを4通まで渡す（回数に数えない）
+async function queueReply(uid) {
+  const q = await getJSON(queueKey(uid));
+  const items = Array.isArray(q?.items) ? q.items : [];
+  if (!items.length) {
+    return [textMsg("渡すものは、もう全部届けたぞ。上にさかのぼれば読み返せる。気になったところがあれば、そのまま聞いてくれ。", reportQuick(""))];
+  }
+  const now = items.slice(0, 4);
+  const left = items.slice(4);
+  await setQueue(uid, left);
+  const nextIsAppendix = left.length && /^【付録】/.test(left[0]);
+  const label = left.length ? (nextIsAppendix ? "付録を受け取る" : "続きを受け取る") : "";
+  const tail = left.length ? "まだ続きがあるぞ。下のボタンで受け取れる。" : "ここまでじゃ。気になったところがあれば、そのまま聞いてくれ。";
+  return [...now.map((t) => textMsg(t)), textMsg(tail, reportQuick(label))];
+}
+
 // ───────── タイプを聞く（Webを通らずLINEに来た人は、MBTIが分からず当てが弱くなるので） ─────────
 // 自分のMBTI → あの人のMBTI の順に、ボタンで聞く（回数に数えない）。自動で聞くのは1人1回（state.typeAsked）
 // 聞く時：友だち追加の時／相談室に入った時／お知らせの「まず無料で話してみる」／タイプが分からない人の、その日の最初の返事のあと
@@ -828,6 +907,11 @@ async function handleEvent(ev) {
 
   if (ev.type === "follow") {
     const st = (await getJSON(key)) || newState();
+    if (REPORT_SAVE_ON() || isUnlimited(uid)) {
+      await reply(ev.replyToken, [textMsg(GREETING_V2, GREETING_QUICK)]);
+      await logEvent("line_follow", uid, "v=2");
+      return;
+    }
     const msgs = [textMsg(GREETING)];
     if (!hasSelfType(st)) {
       msgs.push({ ...typeAskMessage("self", TYPE_ASK_SELF_LEAD + "\n（Webで相談した者は、合言葉を送ってくれれば飛ばしてよいぞ）"), quickReply: { items: GREETING_QUICK } });
@@ -859,6 +943,13 @@ async function handleEvent(ev) {
       : await offerReply(state, uid, ev.postback.data);
     await reply(ev.replyToken, msgs);
     await setJSON(key, state, STATE_TTL);
+    return;
+  }
+
+  // 「続きを受け取る」「付録を受け取る」（回数に数えない）
+  if (ev.type === "postback" && ev.postback?.data === "queue") {
+    await reply(ev.replyToken, await queueReply(uid));
+    await logEvent("line_queue", uid, "");
     return;
   }
 
@@ -987,6 +1078,17 @@ async function handleEvent(ev) {
     return;
   }
 
+  // 「続き」「付録」と送られた時（ボタンが消えた後でも受け取れるように。回数に数えない）
+  if (!isImage && /^(続き|付録)(を受け取る)?$/.test(text.trim())) {
+    const q = await getJSON(queueKey(uid));
+    if (Array.isArray(q?.items) && q.items.length) {
+      await setJSON(key, state, STATE_TTL);
+      await reply(ev.replyToken, await queueReply(uid));
+      await logEvent("line_queue", uid, "from=text");
+      return;
+    }
+  }
+
   // Webの合言葉（引き継ぎ）
   const code = isImage ? "" : (text.match(/^(?:合言葉[\s:：]*)?([A-HJ-NP-Z2-9]{6})$/i) || [])[1];
   if (code) {
@@ -997,9 +1099,34 @@ async function handleEvent(ev) {
       if (Array.isArray(h.dialog) && state.history.length === 0) state.history = h.dialog.slice(-6); // LINEで話した記録があれば残す
       const paidPerk = h.perk && Number(h.perk.until) > Date.now();
       if (paidPerk && (!state.perk || Number(state.perk.until) < Number(h.perk.until))) state.perk = h.perk;
+      const name = h.profile?.name ? `${h.profile.name}よ、` : "";
+      if (h.report && h.report.text) {
+        // 購入者は、お礼として相談室のお試し（3日・1日30回）をその場で始める（支払いを確かめられた時だけ）
+        let trialNote = "";
+        let perkNote = "";
+        if (h.report.kind === "paid" && h.report.verified && subEnabled()) {
+          await refreshSub(state, uid);
+          if (!subActive(state) && !ltrialActive(state) && await trialEligible(uid, state)) {
+            await startTrial(state, uid, "paid");
+            trialNote = `買ってくれたお礼に、今日から${SUB_TRIAL_DAYS}日間（${fmtDayTime(state.ltrial.end)}まで）、仙人の相談室をひらいておいた。1日${SUB_DAILY}回まで話せるぞ。カードの登録もいらん。`;
+          }
+        }
+        if (paidPerk) perkNote = trialNote
+          ? `お試しが終わったあとも、${fmtDay(h.perk.until)}までは1日${h.perk.daily}回まで相談できる。`
+          : `買ってくれたお礼に、${fmtDay(h.perk.until)}までは1日${h.perk.daily}回まで相談できるぞ。`;
+        const freeNote = h.report.kind === "paid" || !subEnabled() ? "" :
+          `1日${FREE_DAILY}回までは無料で話せる。もっと話したい時は、仙人の相談室を${SUB_TRIAL_DAYS}日間無料で試せるぞ。`;
+        const { messages, queue } = buildReportDelivery(h, { name, trialNote, perkNote, freeNote });
+        state.reportTitle = h.report.title || state.reportTitle || "";
+        await setJSON(key, state, STATE_TTL);
+        await setQueue(uid, queue);
+        await redis(["DEL", `koi:handoff:${code.toUpperCase()}`]);
+        await reply(ev.replyToken, messages);
+        await logEvent("line_handoff", uid, [`kind=${h.report.kind}`, "report=1", paidPerk ? `perk=${h.perk.tier || "paid"}` : "", trialNote ? "trial=1" : ""].filter(Boolean).join(","));
+        return;
+      }
       await setJSON(key, state, STATE_TTL);
       await redis(["DEL", `koi:handoff:${code.toUpperCase()}`]);
-      const name = h.profile?.name ? `${h.profile.name}よ、` : "";
       const msg = paidPerk
         ? `${name}待っておったぞ。完全版、読んでくれたか。レポートの中身は、ちゃんと覚えておる。\n\n買ってくれたお礼に、今日から30日間は1日${h.perk.daily}回まで相談できるぞ。\n読んで気になったところでも、あの人から来たLINEのスクショでもよい。そのまま送ってくれ。`
         : `${name}待っておったぞ。Webで聞いた話は、ちゃんと覚えておる。\nあれから、あの人とは何か動きがあったか？ 気になっておることを、そのまま送ってくれ。`;
