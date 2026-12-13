@@ -110,15 +110,16 @@ python3 tools/tiktok/make_ig.py "<投稿用>/N週目" "<投稿用>/N週目_Insta
 - 占いばあやの18枚は合計3.8MBを超えるので、JPEG画質を70〜80に落としてから渡す。
 
 ## 13. X（@koigurulab、2026/12/12〜）
-- 毎日1本。TikTokの20:00の投稿と同じ題材・同じ画像（Instagram用4:5の 06.jpg＝本音のスライド）を1枚、その日の21:00に予約する。22:30の復縁はXに出さない。原稿は `x_posts_week<N>.py`。
+- 毎日1本。TikTokの20:00の投稿と同じ題材・同じ画像8枚（Instagram用4:5の 01〜08.jpg を順に）で、その日の21:00に予約する（2026/12/13 オーナーの指示で1枚から8枚に。Xは1投稿に8枚付けられる）。22:30の復縁はXに出さない。原稿は `x_posts_week<N>.py`。
 - 型：題名 → ✔3つ（画像と別の項目）→ 仙人の一言 → 「〇〇のお主、当てはまるのはいくつ？」などの問いかけ → `#タイプ #MBTI`。280以内（日本語・✔は1字2、改行は1）。本文にリンクは入れない（プロフィールのリンク start.html?utm_source=x に任せる）。
 - 恋愛仙人のChrome（deviceId dc2457e4）でXにログイン済み。画面 1176x1031 の時の手順：
-  1. `https://x.com/compose/post` を開き、find「file input inside the Create post dialog」で出る2つ目の file-input に file_upload（画像は /home/claude/up/x/ に置く）。
+  1. 画像は Mac の `投稿用/N週目_Instagram/<日付_時刻_タイプ_型>/01〜08.jpg` を device_stage_files で取り込む（`/mnt/user-data/uploads/投稿用/...` に入る）。4:5版が無い投稿（差し替え用など）は、9:16の8枚を make_ig.py で4:5にしてから使う。`https://x.com/compose/post` を開き、find「file input inside the Create post dialog」で出る2つ目の file-input に、8枚を01から順に1回で file_upload する。
   2. ダイアログの textbox を押して本文を type（改行はそのまま）。ハッシュタグの候補が出るので、本文の1行目 (560,322) を押して閉じる。
   3. JS `document.querySelector('[role=dialog] [aria-label="Schedule post"]').click()` で予約の画面を出す。
   4. カレンダーで日付を押す（12/13〜12/19 の行が y≈780、x は 日603 月635 火667 水698 木730 金762 土793）。時刻欄の「時」の部分 (851,675) を押して `2100` と打つ（欄をトリプルクリックして打つと分に入ってしまう）。zoom で 21:00 を確かめて Schedule (896,923)。
-  5. JS でダイアログの文字に「Will send on <曜日>, Dec <日>, 2026 at 9:00 PM」と本文、画像1枚があるのを確かめ、ダイアログの Schedule ボタン（innerText が Schedule）を JS で click。
+  5. JS でダイアログの文字に「Will send on <曜日>, Dec <日>, 2026 at 9:00 PM」と本文、画像8枚（aria-hidden の外にある「Remove 01.jpg」〜「Remove 08.jpg」の8個）があるのを確かめ、ダイアログの Schedule ボタン（innerText が Schedule）を押す。アップロード直後の数秒は Schedule が押せない。ハッシュタグの候補が開いていると Schedule が効かないので、本文の1行目を押して閉じてから押す。
   6. 全部終わったら `https://x.com/compose/post/unsent/scheduled` で日時と題名を確かめ、タブを閉じる。
+- 予約済みの投稿を直す（2026/12/13 に12/14〜12/18の5本で通した）：予約一覧で投稿の本文を押すと編集画面（`compose/post?scheduled_tweet_id=<ID>`）が開く。前の画像の「Remove <名前>.jpg」を押して消し、8枚を file_upload して Schedule を押すと、同じ予約（同じID・同じ日時）のまま上書きされる。予約一覧で本数が増えていない（二重になっていない）ことと、開き直して画像が8枚あることを確かめる。編集画面を開いたまま別のページへ移ると「Leave site?」が出るが、何も変えていなければ保存済みの予約は消えない。
 
 ## 14. Xの文字だけの投稿と返信（2026/12/12〜）
 - 文字だけの投稿：毎日12:30。原稿は `x_text_posts_week<N>.py`（(日付, 種類, 本文)）。週1本はリプ企画（お主と好きな人のMBTIをリプで→二人の恋のクセを当てる）。ほかは、あるある（・で3つ）、軸の題材（J/P、E/I、F/T を「J「…」P「…」」の掛け合いで）、二択（〇〇派？△△派？リプで教えてくれ）、仙人の一言。人間らしく（わしも若い頃は…、など）、仙人の口調は崩さない。280以内、本文にリンクなし、タグは2つ。
