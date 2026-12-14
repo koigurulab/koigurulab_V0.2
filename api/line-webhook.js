@@ -139,7 +139,13 @@ const showLoading = (userId) => lineApi("/v2/bot/chat/loading/start", { chatId: 
 //   申し込み：Checkout Session を作り、短いリンク（/api/line-sub?t=…）で渡す → 支払いが終われば session が complete になる
 //   確認：state.sub.cs（申し込み中）→ subscription を取り出す。以後は6時間ごとに subscription の状態を見直す
 //   解約：「解約」と送ると、Stripe のカスタマーポータル（解約・支払い方法の変更）へのリンクを返す
-const SUB_DAILY = 30;                      // 相談室に入っている人の1日の上限（スクショの読み解きも1回）
+const SUB_DAILY = 30;                      // LINEのお試し（カードなし）の1日の上限（スクショの読み解きも1回）
+// 会員（2026/12/14〜 オーナー決定）：1日の上限なし・契約の1か月（更新日から次の更新日まで）で1,500回。超えたら更新日まで1日3回
+const SUB_MONTHLY = 1500;
+const SUB_MONTHLY_LABEL = "1,500回";
+const SUB_TALK = "1日の回数を気にせず話せる（月1,500回まで）";
+const SUB_REST_AT = 50;                    // 会員がその日50回話したら、止めずに「少し休もう」と一言だけ添える
+const SUB_NOTICE_LEFT = [300, 50];         // 残りがこの回数になったら知らせる
 const SUB_PRICE_LABEL = "月額980円（税込）";
 const SUB_RECHECK_MS = 6 * 3600e3;         // 契約の状態を見直す間隔
 const SUB_OK = new Set(["active", "trialing", "past_due"]); // past_due は Stripe が再請求している間なので使えるままにする
@@ -156,11 +162,24 @@ async function trialEligible(uid, state) {
   try { return Number(await redis(["SISMEMBER", TRIALED_KEY, userHash(uid)])) !== 1; } catch { return false; }
 }
 const ltrialActive = (state) => !!(state.ltrial && Number(state.ltrial.end) > Date.now());
+// 申し込み画面のお試し（カード登録つき・3日間無料、2026/12/14〜 オーナー決定）。相談室に入ったことのない人に1回だけ
+// 入った人（お試しでも）は koi:line:sub_cardtrialed に入れる。無料の最後の日の前に、LINEで正直に知らせる（remindCron）
+const CARD_TRIALED_KEY = "koi:line:sub_cardtrialed";
+async function cardTrialEligible(uid, state) {
+  if (subActive(state)) return false;
+  try { return Number(await redis(["SISMEMBER", CARD_TRIALED_KEY, userHash(uid)])) !== 1; } catch { return false; }
+}
+// お試しの終わりを知らせる相手の一覧（l=LINEのお試し、c=カードつきのお試し）。値はユーザーID、点数は終わる時刻
+const REMIND_KEYS = { l: "koi:line:remind:l", c: "koi:line:remind:c" };
+async function remindIndex(type, uid, end) {
+  try { await redis(["ZADD", REMIND_KEYS[type], String(Math.round(Number(end))), uid]); } catch { /* 次の相談でまた入れる */ }
+}
 const TRIAL_REASON = "7日もあったら、恋はけっこう動いてしまうからのう。お試しは3日にしたんじゃ。";
 function subTerms(trial) {
   const head = trial
     ? "【定期購入（月額）について】はじめの" + SUB_TRIAL_DAYS + "日間は無料です（初めての方のみ）。無料の期間中に解約すれば、料金はかかりません。" +
-      "解約しなければ、お申し込みから" + SUB_TRIAL_DAYS + "日後に初月分の980円（税込）をお支払いいただき、以後は毎月その日に自動で更新されます。"
+      "解約しなければ、お申し込みから" + SUB_TRIAL_DAYS + "日後に初月分の980円（税込）をお支払いいただき、以後は毎月その日に自動で更新されます。" +
+      "無料の期間が終わる前に、LINEでお知らせします。"
     : "【定期購入（月額）について】毎月自動で更新され、お申し込み日と同じ日に毎月980円（税込）をお支払いいただきます。";
   return head +
     "最低契約期間はなく、いつでも解約できます。解約すると、お支払い済みの期間の終わりまで使え、次の更新から請求は止まります（日割りの返金はありません）。" +
@@ -171,10 +190,10 @@ const fmtDayTime = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.ge
 const isTrialing = (state) => state.sub?.status === "trialing" && Number(state.sub.periodEnd) > 0;
 function subWelcome(state) {
   const trial = isTrialing(state)
-    ? "\n\nはじめの" + SUB_TRIAL_DAYS + "日間は無料じゃ。" + fmtDayTime(state.sub.periodEnd) + "までに「解約」と送れば、料金はかからん。そのまま続ければ、そこから月額980円になるぞ。"
+    ? "\n\nはじめの" + SUB_TRIAL_DAYS + "日間は無料じゃ。" + fmtDayTime(state.sub.periodEnd) + "までに「解約」と送れば、料金はかからん。そのまま続ければ、そこから月額980円になるぞ。終わる前に、わしから知らせるからのう。"
     : "";
   return "相談室に入ってくれたんじゃな。ありがとうのう。\n" +
-    "今日から1日" + SUB_DAILY + "回まで、いつでも話してよいぞ。あの人とのトーク画面のスクショも、そのまま送ってくれ。" +
+    "今日から、" + SUB_TALK + "。あの人とのトーク画面のスクショも、そのまま送ってくれ。" +
     trial + "\n\n解約したい時は「解約」と送ってくれれば、手続きの画面を出すからのう。";
 }
 const SUB_DONE_RE = /(入った|入りました|はいった|申し込|申込|登録し|払った|支払|入会)/;
@@ -246,6 +265,8 @@ async function refreshSub(state, uid) {
   const after = subActive(state);
   if (!before && after) {
     try { await redis(["SADD", TRIALED_KEY, userHash(uid)]); } catch { /* 記録できなくても続ける */ }
+    try { await redis(["SADD", CARD_TRIALED_KEY, userHash(uid)]); } catch { /* 同上 */ }
+    if (s.status === "trialing" && s.periodEnd) await remindIndex("c", uid, s.periodEnd);
     await logEvent("line_sub_active", uid, s.status === "trialing" ? "trial=1" : "");
     return "activated";
   }
@@ -257,8 +278,8 @@ async function refreshSub(state, uid) {
 async function createSubLink(state, uid) {
   const h = userHash(uid);
   const old = state.sub || {};
-  if (old.cs && old.link && Date.now() - (old.linkAt || 0) < 20 * 3600e3) return old.link; // 同じ日のうちは同じリンクを使い回す
-  const trial = false; // お試しはLINEの中で行うので、申し込み画面にはつけない（2026/12/10〜）
+  const trial = await cardTrialEligible(uid, state); // はじめての人は、カード登録つきで3日間無料（2026/12/14〜）
+  if (old.cs && old.link && !!old.trial === trial && Date.now() - (old.linkAt || 0) < 20 * 3600e3) return old.link; // 同じ日のうちは同じリンクを使い回す
   if (old.cs) {
     // 前の申し込み画面は閉じておく（2つの画面から二重に申し込まれないように）
     try { await stripeApi("POST", `/checkout/sessions/${encodeURIComponent(old.cs)}/expire`); } catch { /* もう閉じている */ }
@@ -269,7 +290,7 @@ async function createSubLink(state, uid) {
     client_reference_id: `line_${h}`,
     metadata: { source: "line_sub", line_uid_hash: h },
     subscription_data: { metadata: { source: "line_sub", line_uid_hash: h }, trial_period_days: trial ? SUB_TRIAL_DAYS : undefined },
-    payment_method_collection: "always", // 申し込む時はカードを登録してもらう（お試しはLINEの中なので、ここには来ない）
+    payment_method_collection: "always", // 申し込む時はカードを登録してもらう（3日間無料の時も）
     success_url: `${APP_URL}/line-sub.html?done=1${trial ? "&trial=1" : ""}`,
     cancel_url: `${APP_URL}/line-sub.html?cancel=1`,
     locale: "ja",
@@ -308,8 +329,8 @@ function subOfferMessage(url, trial = false) {
         { type: "text", text: `そのあとは${SUB_PRICE_LABEL}`, size: "sm", color: "#e45454" },
       ]
     : [{ type: "text", text: SUB_PRICE_LABEL, weight: "bold", size: "md", color: "#e45454" }];
-  const bullets = `・1日${SUB_DAILY}回まで相談できる（スクショの読み解きも）\n・話した中身は覚えておる\n` +
-    (trial ? `・${SUB_TRIAL_DAYS}日のうちに解約すれば、料金はかからん\n` : "") +
+  const bullets = `・${SUB_TALK}（スクショの読み解きも）\n・話した中身は覚えておる\n` +
+    (trial ? `・${SUB_TRIAL_DAYS}日のうちに解約すれば、料金はかからん。終わる前に、わしから知らせる\n` : "") +
     "・毎月自動で更新。いつでも解約でき、次の更新から請求は止まる（日割りの返金はなし）";
   return {
     type: "flex",
@@ -376,6 +397,7 @@ async function startTrial(state, uid, from) {
   const now = Date.now();
   state.ltrial = { start: now, end: now + SUB_TRIAL_DAYS * 86400e3 };
   try { await redis(["SADD", TRIALED_KEY, userHash(uid)]); } catch { /* 記録できなくても、state.ltrial があるので2回目は出さない */ }
+  await remindIndex("l", uid, state.ltrial.end);
   await logEvent("line_trial_start", uid, `from=${from}`);
 }
 const trialWelcome = (state) =>
@@ -386,15 +408,18 @@ const SUBNOW_QUICK = [
   { type: "action", action: { type: "postback", label: "今すぐ申し込む", data: "subnow", displayText: "今すぐ申し込む" } },
 ];
 // お試し中に「相談室」「解約」などと送られた時
-function trialStatusReply(state, text = "") {
+async function trialStatusReply(state, uid, text = "") {
   const end = fmtDayTime(state.ltrial.end);
   if (/^(解約|退会)/.test(text)) {
     return [textMsg(`お主は今、相談室の無料のお試し中じゃ。${end}に自動で終わって、そのあとは1日${FREE_DAILY}回の無料に戻るだけ。お金がかかることはないから、安心してくれ。`)];
   }
+  const card = await cardTrialEligible(uid, state);
   return [textMsg(
     `お主は今、相談室のお試し中じゃ。${end}まで、1日${SUB_DAILY}回まで話せるぞ。\n\n` +
-    `お試しが終わってからも続けたい時は、もう一度「相談室」と送ってくれ。${SUB_PRICE_LABEL}で申し込めるぞ。\n` +
-    "（今すぐ申し込むこともできるが、その日から月額になり、お試しの残りはなくなるぞ）",
+    `相談室に入れば、${SUB_TALK}。${SUB_PRICE_LABEL}じゃ。\n` +
+    (card
+      ? `今申し込めば、そこから${SUB_TRIAL_DAYS}日間は無料じゃ（カードの登録が要る。${SUB_TRIAL_DAYS}日のうちに解約すれば、料金はかからん）。`
+      : "今申し込むと、その日から月額になるぞ。"),
     SUBNOW_QUICK,
   )];
 }
@@ -468,10 +493,17 @@ function choiceQuick(choices) {
 // 1日に相談できる回数（購入者特典がある間は増える）
 const TIER_NAME = { "480": "診断レポート", "980": "攻略レポート", "1980": "個別戦略書", "3980": "仙人の秘伝書" };
 const perkActive = (state) => !!(state.perk && Number(state.perk.until) > Date.now());
+// 会員の月の回数（契約の更新日ごとに数え直す。更新日がまだ分からない時は暦の月）
+function memberMonth(state) {
+  const k = state.sub?.periodEnd ? `p${state.sub.periodEnd}` : jstDay().slice(0, 7);
+  if (!state.mon || state.mon.k !== k) state.mon = { k, n: 0 };
+  return state.mon;
+}
 const dailyLimit = (state) => {
   let n = FREE_DAILY;
   if (perkActive(state)) n = Math.max(n, Number(state.perk.daily) || FREE_DAILY);
-  if (subActive(state) || ltrialActive(state)) n = Math.max(n, SUB_DAILY);
+  if (subActive(state)) return memberMonth(state).n >= SUB_MONTHLY ? n : Infinity; // 会員は1日の上限なし（月の分を使い切ったら1日3回）
+  if (ltrialActive(state)) n = Math.max(n, SUB_DAILY);
   return n;
 };
 
@@ -666,15 +698,25 @@ const LIMIT_REACHED =
 const limitOfferText = (trial) =>
   "今日の無料の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
   (trial
-    ? "もっと話したい時は、仙人の相談室なら1日" + SUB_DAILY + "回まで話せるぞ。はじめの" + SUB_TRIAL_DAYS + "日間は無料じゃから、試してみるか？"
-    : "もっと話したい時は、仙人の相談室（月額980円）に入れば、1日" + SUB_DAILY + "回まで話せるぞ。");
+    ? "もっと話したい時は、仙人の相談室なら" + SUB_TALK + "。はじめの" + SUB_TRIAL_DAYS + "日間は無料じゃから、試してみるか？"
+    : "もっと話したい時は、仙人の相談室（月額980円）に入れば、" + SUB_TALK + "。");
 const LIMIT_REACHED_MEMBER = "今日はたくさん話したのう。ここまでにして、続きはまた明日じゃ。ゆっくり休むのじゃぞ。";
 const LIMIT_TRIAL_TEXT =
   "今日の無料の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
   "もっと話したい時は、仙人の相談室を" + SUB_TRIAL_DAYS + "日間、無料で試せるぞ。カードの登録もいらん。";
 const LIMIT_AFTER_TRIAL_TEXT =
   "今日の無料の相談はここまでじゃ。また明日、続きを聞かせておくれ。\n\n" +
-  "お試しの" + SUB_TRIAL_DAYS + "日間は終わってしもうたが、仙人の相談室（月額980円）に入れば、また1日" + SUB_DAILY + "回まで話せるぞ。";
+  "お試しの" + SUB_TRIAL_DAYS + "日間は終わってしもうたが、仙人の相談室（月額980円）に入れば、" + SUB_TALK + "。";
+// 会員が月の分を使い切った時
+const limitMonthlyText = (state) =>
+  "今月の相談室の" + SUB_MONTHLY_LABEL + "を使い切ったぞ。こんなにたくさん話してくれて、ありがとうのう。\n" +
+  (state.sub?.periodEnd ? fmtDay(state.sub.periodEnd) + "の更新日" : "次の更新日") + "までは1日" + FREE_DAILY + "回までになる。今日の分はここまでじゃ。また明日、続きを聞かせておくれ。";
+// LINEのお試しで1日の上限に当たった時：止めて休ませるのではなく、続けたい人には相談室を案内する（悩みを押しに使わない）
+const trialCapLead = (state) => (trial) =>
+  "今日はたくさん話してくれたのう。お試しは1日" + SUB_DAILY + "回までなんじゃ。\n\n" +
+  "このまま続けたい時は、仙人の相談室に入れば、" + SUB_TALK + "。" +
+  (trial ? "今申し込めば、今日から" + SUB_TRIAL_DAYS + "日間は無料で、そのあとは月額980円じゃ。" : "月額980円じゃ。") +
+  "\nもちろん、今日はここまでにして、明日また話すのでもよいぞ。お試しは" + fmtDayTime(state.ltrial.end) + "まで続くからのう。";
 
 // 「あの人のLINEを読み解く」ボタンを押した時（回数には数えない）
 const READ_ASK_RE = /^(?:📷\s*)?(あの人の)?(LINE|ライン|ﾗｲﾝ|トーク)を?読み解/i;
@@ -895,6 +937,157 @@ async function compactHistory(state) {
   }
 }
 
+// ───────── お試しの終わりのリマインド（2026/12/14〜 オーナー決定） ─────────
+// カードつきのお試し（c）：無料の期間が終わる前に、月額が始まることを正直に伝える（解約すればお金はかからない）
+// LINEのお試し（l）：お試しが終わること（お金はかからない）と、続けたい時は相談室に入れることを伝える
+// 話しておる最中の人には返事の中で、話しておらん人には毎日11時（JST）の見回り（remindCron）でプッシュを1通だけ
+// 寄り添いの1〜2文はAIがその人の記憶から書き、日時・金額・解約の仕方はこちらで必ず入れる
+// 1行目は当たりさわりのない言葉にする（ロック画面の通知に、恋の悩みが出ないように）
+const REMIND_WINDOW = 33 * 3600e3;   // 終わるまで33時間を切ったら知らせる
+const REMIND_QUIET = 30 * 60e3;      // 30分以内に話した人にはプッシュを送らない（次の返事の中で伝える）
+function jstDate(ms) { const d = new Date(ms + 9 * 3600e3); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), day: Math.floor((ms + 9 * 3600e3) / 86400e3) }; }
+function whenLabels(end, now = Date.now()) {
+  const e = jstDate(end), n = jstDate(now);
+  const pre = e.day === n.day ? "今日" : e.day === n.day + 1 ? "明日" : "";
+  return {
+    long: `${pre}${e.m}月${e.d}日の${e.h}時ごろ`,
+    short: pre ? `${pre}の${e.h}時` : `${e.m}月${e.d}日の${e.h}時`,
+  };
+}
+function dueReminder(state, now = Date.now()) {
+  const r = state.remind || {};
+  if (subActive(state) && isTrialing(state) && !state.sub.cancelAtEnd) {
+    const end = Number(state.sub.periodEnd);
+    if (end > now && end - now < REMIND_WINDOW && r.c !== end) return { type: "c", end };
+  }
+  if (ltrialActive(state) && !subActive(state)) {
+    const end = Number(state.ltrial.end);
+    if (end - now < REMIND_WINDOW && r.l !== end) return { type: "l", end };
+  }
+  return null;
+}
+function reminderText(state, type, end, personal, card) {
+  const name = state.profile?.name ? `${String(state.profile.name).slice(0, 20)}よ、` : "";
+  const w = whenLabels(end);
+  const close = "どちらを選んでも、わしはお主の恋がうまくいくことを本気で願っておる。また話したくなったら、いつでも戻ってこい。ここで待っておるからの。";
+  if (type === "c") {
+    const open = personal ? `${name}少しだけ大事な話をさせておくれ。\n\n${personal}\n\n正直に伝えておくぞ。` : "話の途中ですまぬが、ひとつ正直に伝えておくぞ。\n";
+    return open +
+      `${w.long}から、仙人の相談室は月額980円になる（そのあとは毎月自動で続く）。\n` +
+      `続けてくれるなら、何もせんでよい。もし今の自分には要らんと思ったら、それも立派な答えじゃ。「解約」と送ってくれれば、${w.short}までなら1円もかからん。\n\n` +
+      close;
+  }
+  const open = personal ? `${name}少しだけ伝えておきたいことがあってな。\n\n${personal}\n\n` : "話の途中ですまぬが、ひとつ伝えておくぞ。\n";
+  return open +
+    `相談室のお試しは、${w.long}で終わる。そのあとは元の1日${FREE_DAILY}回の無料に戻るだけじゃから、お金がかかることはないぞ。\n` +
+    "もしこのまま、わしと話し続けたいと思ってくれたなら、「相談室」と送ってくれ。" +
+    (card ? `今申し込めば、そこから${SUB_TRIAL_DAYS}日間は無料じゃ。` : "") + "\n\n" +
+    close;
+}
+function reminderQuick(type) {
+  return type === "c"
+    ? [{ type: "action", action: { type: "message", label: "解約の手続き", text: "解約" } }]
+    : SUB_QUICK;
+}
+const REMIND_PERSONAL_SYS =
+  "あなたは恋愛仙人。相談者に送る短い手紙の真ん中の部分を書く。下の相談の記録から、相談者が話してくれた具体的なことを1つだけ拾い、" +
+  "その人の気持ちや頑張りをねぎらう文を1〜2文、合わせて80字以内で書く。\n" +
+  "決まり：仙人の口調（一人称はわし、相手はお主、語尾は〜じゃ・〜のう・〜ぞ）。中学生でも分かる言葉。" +
+  "助言、次の行動のすすめ、申し込みやお金の話は書かない。相手の名前や、つらい出来事の生々しい言葉は書かず、ぼかして書く（スマホの通知に出るので）。" +
+  "言葉を“”や\"で囲まない。文だけを返す。\n" +
+  "例：先輩から返事が来ない夜を、この3日よう耐えたのう。何度も送りかけて、それでも待つと決めたお主を、わしはえらいと思っておる。";
+const REMIND_PERSONAL_FALLBACK = "この数日、お主の話を聞けて、わしはうれしかったぞ。";
+async function personalLine(state) {
+  const facts = [
+    state.summary ? `これまでのまとめ：${state.summary}` : "",
+    state.webSummary ? `Webでの相談：${state.webSummary}` : "",
+    ...(state.history || []).filter((m) => m.role === "user").slice(-6).map((m) => `相談者：${String(m.content).slice(0, 300)}`),
+  ].filter(Boolean).join("\n").slice(0, 3000);
+  if (!facts) return REMIND_PERSONAL_FALLBACK;
+  try {
+    const t = clean(await openai([{ role: "system", content: REMIND_PERSONAL_SYS }, { role: "user", content: facts }], 400)).replace(/\s*\n\s*/g, "");
+    return t.length >= 10 && t.length <= 140 ? t : REMIND_PERSONAL_FALLBACK;
+  } catch (e) {
+    console.warn("[LINE] personal line failed", String(e));
+    return REMIND_PERSONAL_FALLBACK;
+  }
+}
+// 前から続いておるお試しの人を、一度だけリマインドの一覧に入れる
+async function backfillRemind() {
+  const flag = "koi:line:remind:backfilled";
+  if (await redis(["GET", flag])) return 0;
+  let cursor = "0", added = 0;
+  for (let i = 0; i < 60; i++) {
+    const [next, keys] = await redis(["SCAN", cursor, "MATCH", "koi:line:u:*", "COUNT", "500"]);
+    for (const k of keys || []) {
+      const st = await getJSON(k);
+      if (!st) continue;
+      const uid = k.slice("koi:line:u:".length);
+      if (ltrialActive(st) && !subActive(st)) { await remindIndex("l", uid, st.ltrial.end); added++; }
+      if (st.sub?.status === "trialing" && Number(st.sub.periodEnd) > Date.now()) { await remindIndex("c", uid, st.sub.periodEnd); added++; }
+    }
+    cursor = String(next);
+    if (cursor === "0") break;
+  }
+  await redis(["SET", flag, new Date().toISOString()]);
+  return added;
+}
+async function remindOne(uid, type, now, dry) {
+  const key = `koi:line:u:${uid}`;
+  const state = await getJSON(key);
+  if (!state) { if (!dry) await redis(["ZREM", REMIND_KEYS[type], uid]); return "gone"; }
+  let end;
+  if (type === "c") {
+    if (state.sub) state.sub.checkedAt = 0; // 解約したかどうかを、送る前に必ず確かめる
+    await refreshSub(state, uid);
+    if (!(subActive(state) && isTrialing(state)) || state.sub.cancelAtEnd) {
+      if (!dry) { await redis(["ZREM", REMIND_KEYS.c, uid]); await setJSON(key, state, STATE_TTL); }
+      return state.sub?.cancelAtEnd ? "canceled" : "not_trialing";
+    }
+    end = Number(state.sub.periodEnd);
+    if (end - now > REMIND_WINDOW) { if (!dry) { await remindIndex("c", uid, end); await setJSON(key, state, STATE_TTL); } return "later"; }
+  } else {
+    if (!ltrialActive(state) || subActive(state)) { if (!dry) await redis(["ZREM", REMIND_KEYS.l, uid]); return "not_trialing"; }
+    end = Number(state.ltrial.end);
+  }
+  if ((state.remind || {})[type] === end) return "done";
+  if (now - Number(state.lastAt || 0) < REMIND_QUIET) return "talking"; // 次の返事の中で伝える
+  if (dry) return "would_send";
+  const card = type === "l" ? await cardTrialEligible(uid, state) : false;
+  const text = reminderText(state, type, end, await personalLine(state), card);
+  const ok = await lineApi("/v2/bot/message/push", { to: uid, messages: [textMsg(text, reminderQuick(type))] });
+  if (!ok) { console.error("[LINE] remind push failed", type); return "push_failed"; }
+  state.remind = { ...(state.remind || {}), [type]: end };
+  await setJSON(key, state, STATE_TTL);
+  await logEvent("line_remind", uid, `type=${type},via=push`);
+  return "sent";
+}
+// 毎日11時ごろ（vercel.json の crons：0 2 * * * UTC）。Hobby の定期実行は1日1回・±59分
+async function remindCron(req, res) {
+  const ua = String(req.headers["user-agent"] || "");
+  const secret = env("CRON_SECRET");
+  const fromCron = secret ? String(req.headers.authorization || "") === `Bearer ${secret}` : /vercel-cron/i.test(ua);
+  const dry = req.query?.dry === "1";
+  if (!fromCron && !dry) return res.status(401).json({ error: "unauthorized" });
+  if (!subEnabled()) return res.status(200).json({ ok: true, off: true });
+  const backfilled = await backfillRemind();
+  const now = Date.now();
+  const result = {};
+  for (const type of ["c", "l"]) {
+    const lo = type === "c" ? now - 48 * 3600e3 : now + 3600e3;
+    const ids = (await redis(["ZRANGEBYSCORE", REMIND_KEYS[type], String(Math.round(lo)), String(Math.round(now + REMIND_WINDOW))])) || [];
+    const tally = {};
+    for (const uid of ids.slice(0, 50)) {
+      let r;
+      try { r = await remindOne(uid, type, now, dry); } catch (e) { console.error("[LINE] remind failed", String(e)); r = "error"; }
+      tally[r] = (tally[r] || 0) + 1;
+    }
+    if (!dry) await redis(["ZREMRANGEBYSCORE", REMIND_KEYS[type], "-inf", String(Math.round(now - 3 * 86400e3))]);
+    result[type] = tally;
+  }
+  return res.status(200).json({ ok: true, dry, backfilled, ...result });
+}
+
 // ───────── イベント処理 ─────────
 function newState() {
   return { v: 1, createdAt: new Date().toISOString(), profile: null, webSummary: "", summary: "", history: [], day: "", count: 0, total: 0 };
@@ -939,7 +1132,7 @@ async function handleEvent(ev) {
     const state = (await getJSON(key)) || newState();
     await refreshSub(state, uid);
     const msgs = subActive(state) ? await planReply(state, uid)
-      : ltrialActive(state) ? trialStatusReply(state)
+      : ltrialActive(state) ? await trialStatusReply(state, uid)
       : await offerReply(state, uid, ev.postback.data);
     await reply(ev.replyToken, msgs);
     await setJSON(key, state, STATE_TTL);
@@ -959,7 +1152,7 @@ async function handleEvent(ev) {
     await refreshSub(state, uid);
     let msgs;
     if (subActive(state)) {
-      msgs = [textMsg("お主はもう相談室に入っておるぞ。1日" + SUB_DAILY + "回まで話せるから、そのまま続きを送ってくれ。")];
+      msgs = [textMsg("お主はもう相談室に入っておるぞ。" + SUB_TALK + "から、そのまま続きを送ってくれ。")];
     } else if (ltrialActive(state)) {
       msgs = [textMsg(`お試しはもう始まっておるぞ。${fmtDayTime(state.ltrial.end)}まで、1日${SUB_DAILY}回まで話せる。そのまま続きを送ってくれ。`)];
     } else if (await trialEligible(uid, state)) {
@@ -967,7 +1160,7 @@ async function handleEvent(ev) {
       msgs = [textMsg(trialWelcome(state))];
     } else {
       msgs = await subOfferReply(state, uid, "trial_used", () =>
-        "お試しは一人1回までなんじゃ。続けて話したい時は、仙人の相談室（月額980円）に入れば、1日" + SUB_DAILY + "回まで話せるぞ。");
+        "お試しは一人1回までなんじゃ。続けて話したい時は、仙人の相談室（月額980円）に入れば、" + SUB_TALK + "。");
     }
     await reply(ev.replyToken, msgs);
     await setJSON(key, state, STATE_TTL);
@@ -1002,6 +1195,7 @@ async function handleEvent(ev) {
   const isImage = mtype === "image";
   const text = isImage ? "" : String(ev.message.text || "").trim().slice(0, 1500);
   const state = (await getJSON(key)) || newState();
+  state.lastAt = Date.now(); // 話しておる最中にプッシュを送らないように
 
   // 月額：契約の状態を確かめる（申し込み中の人と、前の確認から6時間たった人だけ Stripe に聞く）
   let subNote = "";
@@ -1024,13 +1218,13 @@ async function handleEvent(ev) {
       await setJSON(key, state, STATE_TTL);
       return;
     }
-    if (change === "activated") subNote = "（相談室に入ってくれてありがとうのう。今日から1日" + SUB_DAILY + "回まで話せるぞ" + (isTrialing(state) ? "。お試しは" + fmtDayTime(state.sub.periodEnd) + "までじゃ" : "") + "）";
+    if (change === "activated") subNote = "（相談室に入ってくれてありがとうのう。今日から、" + SUB_TALK + (isTrialing(state) ? "。無料の期間は" + fmtDayTime(state.sub.periodEnd) + "までじゃ" : "") + "）";
     if (change === "ended") subNote = "（相談室の期間が終わったので、今日からは1日" + FREE_DAILY + "回の無料に戻ったぞ）";
 
     // 「解約」「相談室」など（回数に数えない）
     if (!isImage && PLAN_RE.test(text)) {
       const msgs = subActive(state) ? await planReply(state, uid, text)
-        : ltrialActive(state) ? trialStatusReply(state, text)
+        : ltrialActive(state) ? await trialStatusReply(state, uid, text)
         : /^(解約|退会)/.test(text) ? await planReply(state, uid, text)
         : await offerReply(state, uid, "command");
       await reply(ev.replyToken, msgs);
@@ -1155,8 +1349,12 @@ async function handleEvent(ev) {
   const limit = dailyLimit(state);
   if (!unlimited && state.count >= limit) {
     if (subActive(state)) {
-      await reply(ev.replyToken, [textMsg(LIMIT_REACHED_MEMBER)]);
-      await logEvent("line_limit", uid, `total=${state.total},sub=1`);
+      await reply(ev.replyToken, [textMsg(limitMonthlyText(state))]);
+      await logEvent("line_limit", uid, `total=${state.total},sub=1,month=${memberMonth(state).n}`);
+    } else if (ltrialActive(state) && subEnabled()) {
+      const card = await cardTrialEligible(uid, state);
+      await reply(ev.replyToken, await subOfferReply(state, uid, "trial_cap", trialCapLead(state)));
+      await logEvent("line_limit", uid, `total=${state.total},ltrial=1,offer=${card ? "cardtrial" : "1"}`);
     } else if (ltrialActive(state)) {
       await reply(ev.replyToken, [textMsg(LIMIT_REACHED_MEMBER + `\nお試しは${fmtDayTime(state.ltrial.end)}までじゃ。`)]);
       await logEvent("line_limit", uid, `total=${state.total},ltrial=1`);
@@ -1224,11 +1422,19 @@ async function handleEvent(ev) {
       tail = "\n\n（今日の相談は、これで最後じゃ。また明日な）";
     }
   }
-  // お試しの最後の日（残り24時間を切った日）は、その日の最初の返事で一言だけ伝える（プッシュはしない）
-  if (ltrialActive(state) && !subActive(state) && Number(state.ltrial.end) - Date.now() < 24 * 3600e3 && state.ltrial.lastDayNoted !== today) {
-    tail += `\n\n（お試しは${fmtDayTime(state.ltrial.end)}までじゃ。そのあとも続けたい時は「相談室」と送ってくれ）`;
-    state.ltrial.lastDayNoted = today;
+  // 会員：月の回数を数え、残りが少なくなったら知らせる。その日たくさん話した時は、止めずに一言だけ添える
+  if (subActive(state) && !unlimited) {
+    const m = memberMonth(state);
+    m.n += 1;
+    const leftM = SUB_MONTHLY - m.n;
+    const renew = state.sub?.periodEnd ? fmtDay(state.sub.periodEnd) + "の更新日" : "次の更新日";
+    if (SUB_NOTICE_LEFT.includes(leftM)) tail += `\n\n（今月の相談室は、あと${leftM}回じゃ。${renew}にまた${SUB_MONTHLY_LABEL}に戻るぞ）`;
+    if (leftM === 0) tail += `\n\n（今月の相談室の${SUB_MONTHLY_LABEL}は、これで使い切ったぞ。${renew}までは、1日${FREE_DAILY}回までになる）`;
+    if (state.count === SUB_REST_AT) tail += "\n\n（今日はたくさん話したのう。回数はまだ大丈夫じゃが、少し休んでもよいぞ）";
   }
+  // お試しの終わりが近い人には、話しておる最中なら返事の中で伝える（話しておらん人には、毎日11時の見回りでプッシュ）
+  const due = dueReminder(state);
+  const dueCard = due?.type === "l" ? await cardTrialEligible(uid, state) : false;
   if (trialEnded && !subNote) subNote = "（相談室のお試しの" + SUB_TRIAL_DAYS + "日間が終わったので、今日からは1日" + FREE_DAILY + "回の無料に戻ったぞ。続けたい時は「相談室」と送ってくれ）";
   const quick = choiceQuick(out.choices);
   if (!read && firstOfDay) quick.push(READ_BUTTON); // その日の最初の返事には、読み解きの入口も出す
@@ -1243,6 +1449,17 @@ async function handleEvent(ev) {
     messages.push(textMsg(out.text + tail, quick));
   }
   if (subNote) messages[0].text = subNote + "\n\n" + messages[0].text;
+  if (due && messages.length < 5) {
+    const last = messages[messages.length - 1];
+    const rm = textMsg(reminderText(state, due.type, due.end, "", dueCard), reminderQuick(due.type));
+    if (last.quickReply && !rm.quickReply) { rm.quickReply = last.quickReply; }
+    else if (last.quickReply && rm.quickReply) { rm.quickReply = { items: [...rm.quickReply.items, ...last.quickReply.items].slice(0, 13) }; }
+    delete last.quickReply;
+    messages.push(rm);
+    state.remind = { ...(state.remind || {}), [due.type]: due.end };
+    delete state.remindPending;
+    await logEvent("line_remind", uid, `type=${due.type},via=reply`);
+  }
   // タイプが分からない人には、その日の最初の返事のあとで1回だけ聞く（返事のボタンは、聞く吹き出しの下に移す）
   if (!read && firstOfDay && !hasSelfType(state) && !state.typeAsked && messages.length < 5) {
     const last = messages[messages.length - 1];
@@ -1428,6 +1645,14 @@ async function broadcastStats(req, res) {
 }
 
 export default async function handler(req, res) {
+  if (req.method === "GET" && (req.query?.cron === "remind" || /vercel-cron/i.test(String(req.headers?.["user-agent"] || "")))) {
+    try {
+      return await remindCron(req, res);
+    } catch (e) {
+      console.error("[LINE] remind cron failed", String(e));
+      return res.status(500).json({ error: "failed" });
+    }
+  }
   if (req.method === "GET" && req.query?.notify === "stats") {
     try {
       return await broadcastStats(req, res);
