@@ -1088,6 +1088,58 @@ async function remindCron(req, res) {
   return res.status(200).json({ ok: true, dry, backfilled, ...result });
 }
 
+// ───────── オーナーからの贈り物（2026/12/14〜） ─────────
+// オーナー（LINE_UNLIMITED_HASHES の人）が自分のLINEから「ギフト 1a2b3c4d」（日数をつけるなら「ギフト 1a2b3c4d 7」、既定3日・最大14日）と送ると、
+// その人（スプシの token 列の8文字）の相談室をカードなしでひらき、プッシュを1通だけ送る。お試しを使ったことがある人にも贈れる
+const GIFT_RE = /^ギフト\s*([0-9a-f]{8})(?:\s+(\d{1,2}))?\s*$/i;
+async function findUidByHash(h) {
+  let cursor = "0";
+  for (let i = 0; i < 60; i++) {
+    const [next, keys] = await redis(["SCAN", cursor, "MATCH", "koi:line:u:*", "COUNT", "500"]);
+    for (const k of keys || []) {
+      const uid = k.slice("koi:line:u:".length);
+      if (userHash(uid) === h) return uid;
+    }
+    cursor = String(next);
+    if (cursor === "0") break;
+  }
+  return "";
+}
+function giftText(name, days, end) {
+  return `${name ? `${name}よ、` : ""}いつも話しに来てくれて、ありがとうのう。\n` +
+    `お主が何度も来てくれるのが、わしはうれしくてな。今日から${days}日間、仙人の相談室をひらいておいた。${fmtDayTime(end)}まで、1日${SUB_DAILY}回まで話せるぞ。\n` +
+    `カードの登録もいらんし、終わったら元の1日${FREE_DAILY}回に戻るだけで、お金がかかることはない。\n\n` +
+    "話し足りんかったことがあれば、いつでも送ってくれ。";
+}
+async function handleGift(replyToken, h, daysArg) {
+  const days = Math.min(Math.max(Number(daysArg) || SUB_TRIAL_DAYS, 1), 14);
+  const uid = await findUidByHash(String(h).toLowerCase());
+  if (!uid) return reply(replyToken, [textMsg(`${h} の人は見つからんかった（スプシの token 列の8文字か確かめてくれ）。`)]);
+  const key = `koi:line:u:${uid}`;
+  const st = (await getJSON(key)) || newState();
+  await refreshSub(st, uid);
+  if (subActive(st)) return reply(replyToken, [textMsg(`${h} の人は、もう相談室に入っておる。贈り物は送っておらんぞ。`)]);
+  if (ltrialActive(st)) return reply(replyToken, [textMsg(`${h} の人は、もうお試し中じゃ（${fmtDayTime(st.ltrial.end)}まで）。贈り物は送っておらんぞ。`)]);
+  const now = Date.now();
+  const end = now + days * 86400e3;
+  let name = st.profile?.name ? String(st.profile.name).slice(0, 20) : "";
+  if (!name) {
+    const prof = await lineGet(`/v2/bot/profile/${encodeURIComponent(uid)}`);
+    name = String(prof?.displayName || "").replace(/\s+/g, " ").trim().slice(0, 20);
+  }
+  const ok = await lineApi("/v2/bot/message/push", {
+    to: uid,
+    messages: [textMsg(giftText(name, days, end), choiceQuick(["さっきの続きを話したい"]))],
+  });
+  if (!ok) return reply(replyToken, [textMsg("すまぬ、プッシュが送れなんだ（今月の通数が足りんかもしれん）。相談室はひらいておらんぞ。")]);
+  st.ltrial = { start: now, end, gift: days };
+  try { await redis(["SADD", TRIALED_KEY, userHash(uid)]); } catch { /* 続ける */ }
+  await remindIndex("l", uid, end);
+  await setJSON(key, st, STATE_TTL);
+  await logEvent("line_trial_start", uid, `from=gift,days=${days}`);
+  return reply(replyToken, [textMsg(`送ったぞ。${h} の人に、${fmtDayTime(end)}まで相談室をひらいた（プッシュ1通）。`)]);
+}
+
 // ───────── イベント処理 ─────────
 function newState() {
   return { v: 1, createdAt: new Date().toISOString(), profile: null, webSummary: "", summary: "", history: [], day: "", count: 0, total: 0 };
@@ -1194,6 +1246,11 @@ async function handleEvent(ev) {
 
   const isImage = mtype === "image";
   const text = isImage ? "" : String(ev.message.text || "").trim().slice(0, 1500);
+  const gift = !isImage && GIFT_RE.exec(text);
+  if (gift && isUnlimited(uid) && subEnabled()) {
+    await handleGift(ev.replyToken, gift[1], gift[2]);
+    return;
+  }
   const state = (await getJSON(key)) || newState();
   state.lastAt = Date.now(); // 話しておる最中にプッシュを送らないように
 
