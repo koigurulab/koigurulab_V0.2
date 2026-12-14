@@ -742,7 +742,7 @@ const CRISIS_RE = /(死にたい|しにたい|消えたい|きえたい|自殺|�
 export function buildSystem(state) {
   const p = state.profile || {};
   const lines = [];
-  if (p.name) lines.push(`ニックネーム：${p.name}`);
+  // 名前は渡さない（LINEでは、お主に揃える。2026/12/14 オーナー）
   if (p.gender) lines.push(`性別：${p.gender}`);
   if (p.selfMBTI || p.selfLove) lines.push(`お主のタイプ：${[p.selfMBTI, p.selfLove].filter(Boolean).join("・")}`);
   if (p.targetMBTI || p.targetLove) lines.push(`あの人のタイプ：${[p.targetMBTI, p.targetLove].filter(Boolean).join("・")}`);
@@ -762,7 +762,7 @@ export function buildSystem(state) {
 - 毎回、最後に質問を1つ返して、話を一歩深める。
 
 話し方：
-- 一人称は、わし。相談者は、お主かニックネームで呼ぶ。
+- 一人称は、わし。相談者は、お主と呼ぶ（名前では呼ばない）。
 - 語尾は、〜じゃ／〜じゃな／〜ぞ／〜のう／〜かもしれん。敬語やビジネス口調は使わない。
 - 中学生でも分かる話し言葉で書く。専門用語、四字熟語、ファンタジーの比喩、かたい言葉（証、築く、賢明、尊重する、など）は使わない。
 
@@ -967,7 +967,7 @@ function dueReminder(state, now = Date.now()) {
   return null;
 }
 function reminderText(state, type, end, personal, card) {
-  const name = state.profile?.name ? `${String(state.profile.name).slice(0, 20)}よ、` : "";
+  const name = "お主よ、"; // 名前（Webのニックネームはフルネームのこともある）では呼ばず、お主に揃える（2026/12/14 オーナー）
   const w = whenLabels(end);
   const close = "どちらを選んでも、わしはお主の恋がうまくいくことを本気で願っておる。また話したくなったら、いつでも戻ってこい。ここで待っておるからの。";
   if (type === "c") {
@@ -1105,8 +1105,8 @@ async function findUidByHash(h) {
   }
   return "";
 }
-function giftText(name, days, end) {
-  return `${name ? `${name}よ、` : ""}いつも話しに来てくれて、ありがとうのう。\n` +
+function giftText(days, end) {
+  return "お主よ、いつも話しに来てくれて、ありがとうのう。\n" +
     `お主が何度も来てくれるのが、わしはうれしくてな。今日から${days}日間、仙人の相談室をひらいておいた。${fmtDayTime(end)}まで、1日${SUB_DAILY}回まで話せるぞ。\n` +
     `カードの登録もいらんし、終わったら元の1日${FREE_DAILY}回に戻るだけで、お金がかかることはない。\n\n` +
     "話し足りんかったことがあれば、いつでも送ってくれ。";
@@ -1122,14 +1122,9 @@ async function handleGift(replyToken, h, daysArg) {
   if (ltrialActive(st)) return reply(replyToken, [textMsg(`${h} の人は、もうお試し中じゃ（${fmtDayTime(st.ltrial.end)}まで）。贈り物は送っておらんぞ。`)]);
   const now = Date.now();
   const end = now + days * 86400e3;
-  let name = st.profile?.name ? String(st.profile.name).slice(0, 20) : "";
-  if (!name) {
-    const prof = await lineGet(`/v2/bot/profile/${encodeURIComponent(uid)}`);
-    name = String(prof?.displayName || "").replace(/\s+/g, " ").trim().slice(0, 20);
-  }
   const ok = await lineApi("/v2/bot/message/push", {
     to: uid,
-    messages: [textMsg(giftText(name, days, end), choiceQuick(["さっきの続きを話したい"]))],
+    messages: [textMsg(giftText(days, end), choiceQuick(["さっきの続きを話したい"]))],
   });
   if (!ok) return reply(replyToken, [textMsg("すまぬ、プッシュが送れなんだ（今月の通数が足りんかもしれん）。相談室はひらいておらんぞ。")]);
   st.ltrial = { start: now, end, gift: days };
@@ -1350,7 +1345,7 @@ async function handleEvent(ev) {
       if (Array.isArray(h.dialog) && state.history.length === 0) state.history = h.dialog.slice(-6); // LINEで話した記録があれば残す
       const paidPerk = h.perk && Number(h.perk.until) > Date.now();
       if (paidPerk && (!state.perk || Number(state.perk.until) < Number(h.perk.until))) state.perk = h.perk;
-      const name = h.profile?.name ? `${h.profile.name}よ、` : "";
+      const name = "お主よ、"; // 名前では呼ばず、お主に揃える（2026/12/14 オーナー）
       if (h.report && h.report.text) {
         // 購入者は、お礼として相談室のお試し（3日・1日30回）をその場で始める（支払いを確かめられた時だけ）
         let trialNote = "";
