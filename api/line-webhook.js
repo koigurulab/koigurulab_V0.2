@@ -758,8 +758,8 @@ export function buildSystem(state) {
 
 いちばん大事なこと：
 - 話を聞いて、相談者の気持ちを一緒に言葉にする。助言を急がない。
-- あの人の気持ちの見立てや次の一手は、相談者が聞いた時（どうすればいい？、なんで？、あの人はどう思ってる？、など）だけ話す。
-- 毎回、最後に質問を1つ返して、話を一歩深める。
+- ただし、気持ちを聞くだけで同じところを回らない。気持ちが言葉になったら（毎回の指示で「前に進める番」と言われた時）、あの人の気持ちの見立てか、今日・今週できる小さな次の一手を出して、話を前に進める。相談者が聞いた時（どうすればいい？、なんで？、あの人はどう思ってる？、など）も同じ。
+- 毎回、最後に質問を1つ返す。気持ちを掘る質問（いちばん〜はどんなこと？など）を2回続けない。
 
 話し方：
 - 一人称は、わし。相談者は、お主と呼ぶ（名前では呼ばない）。
@@ -783,7 +783,7 @@ export function buildSystem(state) {
 - atte：当て。相談者の性格や恋のクセを、話した事実を根拠に1〜2文で言い当てる（例：告白も次の約束も、お主から動いた。決めたら動ける男じゃな）。
   - 入れるかどうかは、毎回の指示に従う。入れない時は空にする。
   - ほめ言葉だけの当て（誠実、優しい、など）や、前に言った当ての言い換えはしない。
-- insight：見立てか次の一手を2〜3文。相談者が聞いた時だけ書き、聞かれていない時は空にする。
+- insight：見立てか次の一手を2〜3文。相談者が聞いた時か、毎回の指示で「前に進める番」と言われた時に書く。それ以外は空にする。
   - 相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う（例：あの子は「いいよ」と言ったあとで、家に行くことが急に現実になって、気持ちが追いつかなかったのかもしれん）。
   - 焦らず、自分を大切に、愛される価値はある、のような決まり文句で終えない。
 - question：最後の質問を1文。相談者が今いちばん苦しんでいること（話の中心）に向けて、一歩深める質問にする（例：今いちばん胸に残っておるのは、どれに近い？／その時、本当はなんて言ってほしかった？）。
@@ -837,12 +837,22 @@ ${lines.length ? "相談者について分かっていること：\n" + lines.jo
 }
 
 // 毎回の指示（当てを入れるか、読み解きか）
-export function turnNote({ read, firstOfDay }) {
+export function turnNote({ read, firstOfDay, forward = false }) {
   if (read) return "今回は読み解きの返事じゃ。あの人とのやり取りを読み解いてくれ。";
-  return firstOfDay
+  const atte = firstOfDay
     ? "今回のatte：今日の最初の返事なので、当てを1つ入れる。"
     : "今回のatte：今日はもう当てを言っておる。今回の発言で、新しい出来事や事実が初めて出た時だけ入れ、それ以外は空にする。";
+  if (!forward) return atte + "\n今回は気持ちを言葉にする番。insight は空でよい。";
+  return atte + "\n" +
+    "今回は前に進める番じゃ。気持ちはもう十分に言葉になっておるので、同じ気持ちを掘る質問はしない。\n" +
+    "- reflect は1文に短くする。\n" +
+    "- insight は必ず書く（2〜3文）。相談者が話した出来事に結びつけて、あの人の気持ちの見立てか、今日・今週できる小さな次の一手を1つ、具体的に言う（例：今は会う約束より、前に二人で笑った話題に軽く触れる一言を送るのがよい。返事が遅くても、追いの連絡はせずに3日待つのじゃ）。\n" +
+    "- question は、どの道を選ぶかを聞く（例：まず軽く連絡してみるか、もう少し待つか、どっちに気持ちが向いておる？）。\n" +
+    "- choices は、相談者が次にとる行動や選ぶ道を、相談者の一人称で3つ（例：軽く連絡してみたい／もう少し待ってみる／送る文を一緒に考えたい）。";
 }
+// 前に進める番かどうか：はっきりした願いや「どうしたら」が出た時、または気持ちを聞くだけの返事が2回続いた時
+const FORWARD_RE = /(戻りたい|より戻|ヨリ戻|復縁したい|付き合いたい|好きで|諦めたくない|諦めきれ|どうしたら|どうすれば|どうしよう|どうする|何て送|なんて送|送っていい|連絡(して|したい|する|すべき)|告白|会いたい|諦め(る|た方|たほう)|待つべき|次どう|アドバイス|作戦)/;
+const FORWARD_AFTER = 2;
 
 async function openai(messages, maxTokens) {
   const j = await chatCompletion({ model: SUMMARY_MODEL, messages, ...chatParams(SUMMARY_MODEL, SUMMARY_EFFORT, maxTokens) });
@@ -896,7 +906,7 @@ export function composeReply(o, { read = false, allowAtte = true } = {}) {
   }
   const head = [sentence(o.empathy), sentence(o.reflect)].filter(Boolean).join("\n");
   const middle = [allowAtte ? sentence(o.atte) : "", sentence(o.insight)].filter(Boolean).join("");
-  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices };
+  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices, insight: !!clean(o.insight) };
 }
 
 export async function senninReply(messages, opts = {}) {
@@ -1428,6 +1438,8 @@ async function handleEvent(ev) {
   const read = isImage || (!!state.awaitRead && looksPasted);
   state.awaitRead = false;
   const firstOfDay = state.count === 0;
+  // 前に進める番：はっきりした願いや「どうしたら」が出た時、または気持ちを聞くだけの返事が2回続いた時（その日の最初の返事は除く）
+  const forward = !read && (FORWARD_RE.test(text) || (!firstOfDay && (Number(state.deep) || 0) >= FORWARD_AFTER));
 
   await showLoading(uid);
 
@@ -1451,7 +1463,7 @@ async function handleEvent(ev) {
     out = await senninReply([
       { role: "system", content: buildSystem(state) },
       ...state.history.slice(-HISTORY_KEEP),
-      { role: "system", content: turnNote({ read, firstOfDay }) },
+      { role: "system", content: turnNote({ read, firstOfDay, forward }) },
       { role: "user", content: userContent },
     ], { read, allowAtte: true });
   } catch (e) {
@@ -1461,6 +1473,8 @@ async function handleEvent(ev) {
     await reply(ev.replyToken, [textMsg("すまぬ、仙人の声がうまく届かなんだ。少し時間をおいて、もう一度送ってくれるか？")]);
     return;
   }
+  // 気持ちを聞くだけの返事が続いた数（見立てか次の一手を出したら0に戻す。読み解きも前に進んだと数える）
+  state.deep = read || out.insight ? 0 : (Number(state.deep) || 0) + 1;
 
   state.count += 1;
   state.total += 1;
