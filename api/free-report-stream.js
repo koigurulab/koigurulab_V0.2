@@ -13,10 +13,16 @@ const MAX_TOKENS = 10000;
 const CUT_NOTE = "\n\nすまぬのう、今日はどうも筆の進みが遅うて、無料のレポートはここまでじゃ。お主の話はちゃんと受け取っておるぞ。\n";
 const FAIL_NOTE = "すまぬのう、いま仙人の筆がどうにも進まんかった。お主の話はちゃんと受け取っておる。少し時間をおいて開き直すか、下の完全版の目次から続きを見てくれんかのう。\n";
 
-// 1回分のストリーミング。結果は { reason: "done" | "no_first" | "stall" | "deadline" | "http_xxx" | "error", wrote }
+// 2026/12/15 1:25（日本時間）に、書き始めて816字のところでOpenAIとの通信が切れ（terminated）、無料レポートが冒頭だけで締めになった。
+// 書き始めてから通信が切れた・止まった時は、同じモデルに書いたところまでを渡して、1回だけ続きを書かせる（時間が残っている時だけ）
+const RESUMABLE = new Set(["error", "stall"]);
+const RESUME_NOTE = "通信が途中で切れた。上の文章の続きを、切れたところ（文の途中なら、その文の続き）からそのまま書いてください。すでに書いた部分は繰り返さない。前置き・断り書き・見出しのやり直しは書かない。";
+
+// 1回分のストリーミング。結果は { reason: "done" | "no_first" | "stall" | "deadline" | "http_xxx" | "error", wrote, text }
 async function streamOnce(reqBody, { apiKey, res, started }) {
   const ctrl = new AbortController();
   let wrote = 0;
+  let text = "";
   let reason = "";
   let timer = null;
   const arm = () => {
@@ -30,15 +36,15 @@ async function streamOnce(reqBody, { apiKey, res, started }) {
   try {
     const r = await openaiChat(reqBody, { apiKey, signal: ctrl.signal });
     if (!r.ok || !r.body) {
-      const text = await r.text().catch(() => "");
-      return { reason: `http_${r.status}`, wrote, detail: text.slice(0, 300) };
+      const errText = await r.text().catch(() => "");
+      return { reason: `http_${r.status}`, wrote, text: "", detail: errText.slice(0, 300) };
     }
     const reader = r.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     while (true) {
       const { done, value } = await reader.read();
-      if (done) return { reason: "done", wrote };
+      if (done) return { reason: "done", wrote, text };
       buffer += decoder.decode(value, { stream: true });
       const parts = buffer.split("\n\n");
       buffer = parts.pop() || "";
@@ -46,13 +52,14 @@ async function streamOnce(reqBody, { apiKey, res, started }) {
         const line = part.split("\n").find((l) => l.startsWith("data: "));
         if (!line) continue;
         const data = line.slice(6).trim();
-        if (data === "[DONE]") return { reason: "done", wrote };
+        if (data === "[DONE]") return { reason: "done", wrote, text };
         try {
           const json = JSON.parse(data);
           const delta = json.choices?.[0]?.delta?.content;
           if (delta) {
             res.write(delta);
             wrote += delta.length;
+            text += delta;
             arm();
           }
         } catch {
@@ -61,7 +68,7 @@ async function streamOnce(reqBody, { apiKey, res, started }) {
       }
     }
   } catch (e) {
-    return { reason: reason || "error", wrote, detail: String(e?.message || e) };
+    return { reason: reason || "error", wrote, text, detail: String(e?.message || e) };
   } finally {
     clearTimeout(timer);
   }
@@ -180,15 +187,33 @@ D) しんどさの正体（1〜2文）：このクセが長引かせる理由を
     // まず FREE_REPORT のモデル。最初の文字が来ない・エラーの時だけ、チャットのモデルで1回やり直す
     const started = Date.now();
     const models = [M, modelFor("CHAT")];
+    const stopLine = (m, r) => `[free-report-stream] ${m.model} stopped: ${r.reason} after ${Date.now() - started}ms, wrote=${r.wrote}${r.detail ? " " + r.detail : ""}`;
+    const hasTime = () => Date.now() - started <= TIMING.DEADLINE_MS - TIMING.FIRST_TOKEN_MS;
     let total = 0;
+    let written = "";
     let last = null;
     for (let i = 0; i < models.length; i++) {
       last = await streamOnce(makeBody(models[i]), { apiKey, res, started });
       total += last.wrote;
+      written += last.text;
       if (last.reason === "done") break;
-      console.error(`[free-report-stream] ${models[i].model} stopped: ${last.reason} after ${Date.now() - started}ms, wrote=${last.wrote}${last.detail ? " " + last.detail : ""}`);
-      if (last.wrote > 0) break; // 書き始めていたら、同じ文章を2回出さないよう、やり直さずに締める
-      if (Date.now() - started > TIMING.DEADLINE_MS - TIMING.FIRST_TOKEN_MS) break; // やり直す時間が無い
+      if (last.wrote > 0) {
+        // 書き始めてから切れた：同じ文章を2回出さないよう、書いたところまでを渡して続きだけ書かせる（1回だけ）
+        if (RESUMABLE.has(last.reason) && hasTime() && !res.destroyed) {
+          const first = stopLine(models[i], last);
+          const body = makeBody(models[i]);
+          body.messages.push({ role: "assistant", content: written }, { role: "user", content: RESUME_NOTE });
+          last = await streamOnce(body, { apiKey, res, started });
+          total += last.wrote;
+          if (last.reason === "done") console.warn(`${first} → resumed: done, wrote=${last.wrote}`);
+          else console.error(`${first} → resume stopped: ${last.reason}, wrote=${last.wrote}${last.detail ? " " + last.detail : ""}`);
+        } else {
+          console.error(stopLine(models[i], last));
+        }
+        break;
+      }
+      console.error(stopLine(models[i], last));
+      if (!hasTime()) break; // やり直す時間が無い
     }
     if (last?.reason !== "done") res.write(total > 0 ? CUT_NOTE : FAIL_NOTE);
     res.end();
