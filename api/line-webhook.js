@@ -190,7 +190,7 @@ const fmtDayTime = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.ge
 const isTrialing = (state) => state.sub?.status === "trialing" && Number(state.sub.periodEnd) > 0;
 function subWelcome(state) {
   const trial = isTrialing(state)
-    ? "\n\nはじめの" + SUB_TRIAL_DAYS + "日間は無料じゃ。" + fmtDayTime(state.sub.periodEnd) + "までに「解約」と送れば、料金はかからん。そのまま続ければ、そこから月額980円になるぞ。終わる前に、わしから知らせるからのう。"
+    ? "\n\nはじめの" + SUB_TRIAL_DAYS + "日間は無料じゃ。" + fmtDayTime(state.sub.periodEnd) + "までに解約の手続きを終えれば、料金はかからん。そのまま続ければ、そこから月額980円になるぞ。終わる前に、わしから知らせるからのう。"
     : "";
   return "相談室に入ってくれたんじゃな。ありがとうのう。\n" +
     "今日から、" + SUB_TALK + "。あの人とのトーク画面のスクショも、そのまま送ってくれ。" +
@@ -330,7 +330,7 @@ function subOfferMessage(url, trial = false) {
       ]
     : [{ type: "text", text: SUB_PRICE_LABEL, weight: "bold", size: "md", color: "#e45454" }];
   const bullets = `・${SUB_TALK}（スクショの読み解きも）\n・話した中身は覚えておる\n` +
-    (trial ? `・${SUB_TRIAL_DAYS}日のうちに解約すれば、料金はかからん。終わる前に、わしから知らせる\n` : "") +
+    (trial ? `・${SUB_TRIAL_DAYS}日のうちに解約の手続きを終えれば、料金はかからん。終わる前に、わしから知らせる\n` : "") +
     "・毎月自動で更新。いつでも解約でき、次の更新から請求は止まる（日割りの返金はなし）";
   return {
     type: "flex",
@@ -345,7 +345,7 @@ function subOfferMessage(url, trial = false) {
           { type: "text", wrap: true, size: "sm", text: bullets },
           ...(trial ? [{ type: "text", wrap: true, size: "xs", text: TRIAL_REASON }] : []),
           { type: "text", wrap: true, size: "xs", color: "#6b7280",
-            text: "申し込んだら、このトークに戻って話しかけてくれ。解約したい時は「解約」と送ってくれればよい。" },
+            text: "申し込んだら、このトークに戻って話しかけてくれ。解約したい時は「解約」と送ってくれれば、手続きの画面を出すぞ。" },
         ],
       },
       footer: {
@@ -418,7 +418,7 @@ async function trialStatusReply(state, uid, text = "") {
     `お主は今、相談室のお試し中じゃ。${end}まで、1日${SUB_DAILY}回まで話せるぞ。\n\n` +
     `相談室に入れば、${SUB_TALK}。${SUB_PRICE_LABEL}じゃ。\n` +
     (card
-      ? `今申し込めば、そこから${SUB_TRIAL_DAYS}日間は無料じゃ（カードの登録が要る。${SUB_TRIAL_DAYS}日のうちに解約すれば、料金はかからん）。`
+      ? `今申し込めば、そこから${SUB_TRIAL_DAYS}日間は無料じゃ（カードの登録が要る。${SUB_TRIAL_DAYS}日のうちに解約の手続きを終えれば、料金はかからん）。`
       : "今申し込むと、その日から月額になるぞ。"),
     SUBNOW_QUICK,
   )];
@@ -447,7 +447,8 @@ async function planReply(state, uid, text = "") {
     try {
       const ps = await stripeApi("POST", "/billing_portal/sessions", { customer: s.customer, return_url: `${APP_URL}/line-sub.html?portal=1` });
       await logEvent("line_sub_portal", uid, "");
-      return [textMsg(`お主は今、相談室に入っておるぞ。${when}\n\n解約や支払い方法の変更は、この画面でできる。\n${ps.url}\n\n※この画面は短い時間で閉じるので、あとでまた「解約」と送れば出し直すぞ。`)];
+      const confirm = s.cancelAtEnd ? "" : "\n\n解約は、この画面で手続きを終えた時に決まる（「解約」と送っただけでは、まだ止まっておらん）。終えたら、もう一度「解約」と送ってくれ。止まったかどうかを確かめて伝えるぞ。";
+      return [textMsg(`お主は今、相談室に入っておるぞ。${when}\n\n解約や支払い方法の変更は、この画面でできる。\n${ps.url}${confirm}\n\n※この画面は短い時間で閉じるので、あとでまた「解約」と送れば出し直すぞ。`)];
     } catch (e) {
       console.warn("[LINE] portal failed", String(e));
       return [textMsg(`お主は今、相談室に入っておるぞ。${when}\n\n今、手続きの画面がうまく出せなんだ。解約したい時は koigurulab@gmail.com に「LINEの相談室を解約したい」と送ってくれ。すぐに止めるからのう。`)];
@@ -984,7 +985,7 @@ function reminderText(state, type, end, personal, card) {
     const open = personal ? `${name}少しだけ大事な話をさせておくれ。\n\n${personal}\n\n正直に伝えておくぞ。` : "話の途中ですまぬが、ひとつ正直に伝えておくぞ。\n";
     return open +
       `${w.long}から、仙人の相談室は月額980円になる（そのあとは毎月自動で続く）。\n` +
-      `続けてくれるなら、何もせんでよい。もし今の自分には要らんと思ったら、それも立派な答えじゃ。「解約」と送ってくれれば、${w.short}までなら1円もかからん。\n\n` +
+      `続けてくれるなら、何もせんでよい。もし今の自分には要らんと思ったら、それも立派な答えじゃ。「解約」と送ってくれれば手続きの画面が届くから、${w.short}までにそこで解約を終えれば、1円もかからん。\n\n` +
       close;
   }
   const open = personal ? `${name}少しだけ伝えておきたいことがあってな。\n\n${personal}\n\n` : "話の途中ですまぬが、ひとつ伝えておくぞ。\n";
