@@ -74,10 +74,14 @@ export default async function handler(req, res) {
     if (profile[k]) keepProfile[k] = cut(profile[k], k === "worry" || k === "mental" ? 400 : 40);
   });
   const traits = Array.isArray(summary.partner_key_traits) ? summary.partner_key_traits.slice(0, 5).map((t) => cut(t, 40)) : [];
+  // レポートで伝えたお主の恋のクセ（題名だけ）。無料の人は無料レポートで見せた2つだけ、完全版の人は5つ全部
+  const kuseAll = Array.isArray(summary.fortune_traits) ? summary.fortune_traits.map((t) => cut(typeof t === "string" ? t : t?.title, 40)).filter(Boolean) : [];
+  const kuse = kuseAll.slice(0, perk || (report && report.kind === "paid") ? 5 : 2);
   const webSummary = [
     summary.title ? `タイトル：${cut(summary.title, 60)}` : "",
     summary.opening_current_position ? `現在地：${cut(summary.opening_current_position, 400)}` : "",
     traits.length ? `あの人の特徴：${traits.join("、")}` : "",
+    kuse.length ? `レポートで伝えたお主の恋のクセ：${kuse.join("／")}` : "",
   ].filter(Boolean).join("\n");
   const keepDialog = (Array.isArray(dialog) ? dialog : [])
     .filter((m) => m && (m.role === "user" || m.role === "assistant") && m.text)

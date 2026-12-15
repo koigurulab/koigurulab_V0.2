@@ -1024,7 +1024,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             profile: sess.profile || {},
-            summary: { title: sj.title, opening_current_position: sj.opening_current_position, partner_key_traits: sj.partner_key_traits },
+            summary: { title: sj.title, opening_current_position: sj.opening_current_position, partner_key_traits: sj.partner_key_traits, fortune_traits: (Array.isArray(sj.fortune_traits) ? sj.fortune_traits : []).map(t => t && t.title).filter(Boolean) },
             dialog,
             paid: { session_id: sessionId, tier },
             report: {

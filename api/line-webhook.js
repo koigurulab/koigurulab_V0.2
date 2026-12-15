@@ -681,15 +681,17 @@ async function handleTypePostback(state, uid, data) {
   if (who === "self") {
     if (t) state.profile.selfMBTI = t;
     await logEvent("line_type", uid, `who=self,type=${t || "none"}`);
-    const head = t ? `${t}じゃな。覚えておくぞ。` : "分からなくても大丈夫じゃ。";
-    return [typeAskMessage("target", `${head}\nでは、あの人のMBTIは分かるか？`)];
+    // 答えた直後に一言当て（決まった文。AIは使わない）
+    const head = t ? `${t}じゃな。覚えておくぞ。\n${SELF_READ[t] || ""}`.trim() : "分からなくても大丈夫じゃ。";
+    return [typeAskMessage("target", `${head}\n\nでは、あの人のMBTIは分かるか？`)];
   }
   if (t) state.profile.targetMBTI = t;
   await logEvent("line_type", uid, `who=target,type=${t || "none"}`);
   const self = state.profile.selfMBTI;
-  const head = t && self ? `${self}のお主と、${t}のあの人か。覚えたぞ。` : t ? `${t}のあの人か。覚えたぞ。` : "分かった。あの人のことは、話を聞きながらつかんでいくぞ。";
+  const pair = t && self ? pairRead(self, t) : "";
+  const head = t && self ? `${self}のお主と、${t}のあの人か。覚えたぞ。${pair ? "\n" + pair : ""}` : t ? `${t}のあの人か。覚えたぞ。` : "分かった。あの人のことは、話を聞きながらつかんでいくぞ。";
   const tail = state.history?.length ? "では、話の続きを聞かせてくれ。" : "では、今の悩みを、そのまま送ってくれ。";
-  return [textMsg(`${head}\n${tail}`)];
+  return [textMsg(`${head}\n\n${tail}`)];
 }
 
 const LIMIT_REACHED =
@@ -739,14 +741,149 @@ const CRISIS_REPLY =
 
 const CRISIS_RE = /(死にたい|しにたい|消えたい|きえたい|自殺|じさつ|リスカ|自傷|首を吊|首吊|飛び降り|生きてる意味|生きている意味|生きる意味がな|もう終わりにしたい|いなくなりたい)/;
 
+// ───────── タイプの知識（Web の chat.html の MBTI_DEF・LOVE16_DEF と同じ中身） ─────────
+const MBTI_INFO = {
+  ISTJ: "管理者タイプ。事実と実務に強く、責任感が強い堅実派。ルールと安定を重視しやすい。",
+  ISFJ: "擁護者タイプ。面倒見がよく、裏方で支えるのが得意。人の気持ちと実務の両方に気を配る。",
+  INFJ: "提唱者タイプ。価値観ベースで物事を考える理想主義者。少人数を深く大事にしがち。",
+  INTJ: "戦略家タイプ。長期戦略や構造を組むのが得意。合理性重視で、感情表現は控えめ。",
+  ISTP: "職人タイプ。観察力が高く、手を動かして試すのが好き。マイペースで自由度を求める。",
+  ISFP: "アーティストタイプ。今この瞬間の心地よさや美意識に敏感。衝突を避け、柔らかく距離を取る。",
+  INFP: "仲介者タイプ。内面の理想と物語世界が濃い。共感性が高く、傷つきやすさも抱えやすい。",
+  INTP: "論理学者タイプ。仕組みや原理を考えるのが好き。距離を取りつつ頭の中で検証しがち。",
+  ESTP: "起業家タイプ。行動が早く、現場感覚に強い。スリルや駆け引きを楽しみやすい。",
+  ESFP: "エンターテイナータイプ。その場を明るくする盛り上げ役。五感と感情の楽しいを大事にする。",
+  ENFP: "広報運動家タイプ。アイデアと人への興味が強い。熱くなりやすく、気持ちで動く場面が多い。",
+  ENTP: "討論者タイプ。議論や発想ゲームが好き。可能性を広げるのは得意だが、飽きやすい面も。",
+  ESTJ: "幹部タイプ。秩序と結果を重視する現場リーダー。決める・進める役を担いやすい。",
+  ESFJ: "領事タイプ。対人配慮と実務の両方をこなす世話役。周囲の期待に応えようと頑張りがち。",
+  ENFJ: "主人公タイプ。人を巻き込み、成長させるのが得意なリーダー。感情面の空気もよく読む。",
+  ENTJ: "指揮官タイプ。目標達成に向けて組織を動かす指揮官。合理性と成果を最優先しやすい。",
+};
+// 恋ぐるラボ独自の恋愛16タイプ（AIは名前だけでは中身を知らないので、説明を渡す）
+const LOVE16_INFO = {
+  "ボス猫": "超マイペースで自分軸が強い。恋愛も安定志向だが、内面は意外と繊細。",
+  "隠れベイビー": "表面はまじめでしっかり者だが、内側は甘えたい不器用さん。信頼すると一気にデレる。",
+  "主役体質": "場の中心に立ちやすいムードメーカー。恋愛も盛り上げてなんぼと思いがち。",
+  "ツンデレヤンキー": "口や態度は強めだが情は厚い。素直に甘えられず、ギャップで好かれやすい。",
+  "憧れの先輩": "落ち着きと大人感があり、頼られポジションが多い。さりげなく面倒を見る。",
+  "カリスマバランサー": "人を導きつつ全体の調和も取るリーダー格。恋愛でも空気と公平感をかなり意識する。",
+  "パーフェクトカメレオン": "状況適応力が高い器用タイプ。相手や場に合わせてキャラを変えられる。",
+  "キャプテンライオン": "面倒見がよく、守ってくれる安心感の塊。厳しさと優しさを両立する親分肌。",
+  "ロマンスマジシャン": "距離感を測るのがうまく、雰囲気作りも得意。さらっとロマンチックなことをする観察系。",
+  "ちゃっかりうさぎ": "人懐っこいのに冷静さもある。甘え上手・愛され上手で、危機察知も鋭い。",
+  "恋愛モンスター": "感情表現が大きく、恋に一直線で走りがち。ノリと熱量で突破するタイプ。",
+  "忠犬ハチ公": "一途でまっすぐ。好きになった相手をとことん支えようとする献身型。",
+  "不思議生命体": "一見普通だが、価値観や感性が独特。マイワールドを持ちつつ協調もできる。",
+  "敏腕マネージャー": "裏方で支えるのが得意。状況把握と段取りが上手で、頼られることが多い。",
+  "デビル天使": "基本は優しいが、自由さや小悪魔っぽさも併せ持つ二面性キャラ。",
+  "最後の恋人": "包容力と誠実さが強い。深く寄り添い、長期的な関係を本気で望むタイプ。",
+};
+const typeLine = (mbti, love) => [
+  mbti ? `${mbti}（${MBTI_INFO[mbti] || ""}）` : "",
+  love ? `恋愛16タイプは${love}（${LOVE16_INFO[love] || ""}）` : "",
+].filter(Boolean).join("・");
+
+// MBTIのボタンに答えた直後の一言当て（AIを使わない。1人が見るのは1回だけ）
+export const SELF_READ = {
+  INTJ: "先の先まで読める頭の持ち主じゃな。その分、恋では答えの出ない気持ちに、一番ふりまわされやすいんじゃ。",
+  INTP: "物事の仕組みまで考え抜ける、地頭のいい者じゃ。じゃが恋になると、頭で考えすぎて、気持ちを出すのが遅れがちじゃな。",
+  ENTJ: "決めたら動ける、頼られる者じゃな。恋でも先を急ぎたくなって、あの人の気持ちの速さとずれる時があるかもしれん。",
+  ENTP: "頭の回転が速く、話していて飽きさせん者じゃ。じゃが本気の恋ほど、照れかくしで本音を冗談にしてしまうところがあるのう。",
+  INFJ: "人の気持ちの奥まで感じ取れる者じゃな。その分、あの人の小さな変化にも、心がざわついてしまうんじゃろう。",
+  INFP: "やさしくて、心の中に大事な思いを育てられる者じゃ。言えなかった気持ちを、一人で抱えこみやすいところもあるのう。",
+  ENFJ: "まわりの空気を読んで、人を大事にできる者じゃな。じゃから恋でも、自分の気持ちより、あの人を先に考えてしまうんじゃ。",
+  ENFP: "好きになると一直線で、人を明るくできる者じゃ。その分、あの人のことを考えすぎて、頭の中で先をどんどん広げてしまうんじゃな。",
+  ISTJ: "約束を守れる、まじめで信頼される者じゃな。じゃから恋でも、言葉より行動で示そうとして、気持ちが伝わりにくい時があるかもしれん。",
+  ISFJ: "人の役に立とうとできる、心のあたたかい者じゃ。尽くしすぎて、自分のさみしさを後回しにしてしまうところがあるのう。",
+  ESTJ: "物事をきちんと進められる、しっかり者じゃな。恋では白黒をはっきりさせたくて、あいまいな態度にもやもやしやすいんじゃ。",
+  ESFJ: "気配りができて、人を笑顔にできる者じゃ。あの人の反応ひとつで、自分を責めてしまいやすいところもあるのう。",
+  ISTP: "落ち着いて物事を見られる、頭の切れる者じゃな。気持ちを言葉にするのは照れくさくて、恋では一歩引いてしまいがちじゃ。",
+  ISFP: "やさしくて、感じる力の強い者じゃ。ぶつかるのが苦手な分、我慢をため込んで、ある日ふっと離れたくなる時があるんじゃな。",
+  ESTP: "思い立ったらすぐ動ける、行動力のある者じゃ。じゃが恋では、待つ時間がいちばん苦手かもしれんのう。",
+  ESFP: "その場を明るくできる、人に好かれる者じゃな。にぎやかに見えて、本当はさみしがりなところを隠しておるんじゃろう。",
+};
+// 自分とあの人のMBTIの違いから、二人のすれ違いを一言（違う軸のうち、恋でいちばん効くものを1つ）
+// [MBTIの何文字目か, お主の文字, お主がその文字の時, お主が逆の時]
+const PAIR_AXES = [
+  [2, "F", "気持ちを言葉で確かめたいお主と、気持ちより筋道で考えるあの人", "筋道で考えるお主と、気持ちで動くあの人"],
+  [3, "J", "先の予定を決めて安心したいお主と、その時の気分で動きたいあの人", "その時の気持ちで動きたいお主と、先の予定を決めたいあの人"],
+  [0, "E", "話して気持ちを確かめたいお主と、一人の時間で気持ちを整えるあの人", "一人の時間がほしいお主と、話してつながりたいあの人"],
+  [1, "N", "先のことや意味を考えるお主と、目の前の事実を大事にするあの人", "目の前のことを大事にするお主と、先や意味を考えるあの人"],
+];
+export function pairRead(self, target) {
+  if (!MBTI_INFO[self] || !MBTI_INFO[target]) return "";
+  if (self === target) return "同じタイプ同士じゃな。分かり合える分、同じところでつまずきやすいんじゃ。";
+  for (const [i, a, ab, ba] of PAIR_AXES) {
+    if (self[i] === target[i]) continue;
+    return `${self[i] === a ? ab : ba}。このすれ違いを知っておくだけで、あの人の動きの見え方が変わるぞ。`;
+  }
+  return "";
+}
+
+// 当て（atte）の種類は、返事ごとにコードが乱数で選ぶ（2026/12/15 オーナー：ランダムに褒めたり当てたり構図を言ったり、何も言わなかったりしてほしい）
+export const ATTE_NAME = { self: "性格当て", pair: "二人の構図", praise: "ほめ当て" };
+const ATTE_WEIGHT = { self: 30, pair: 25, praise: 20, none: 25 };
+const ATTE_PAIR_WEIGHT_UNKNOWN = 10; // あの人のタイプが分からない時の構図
+const PRAISE_DAILY_MAX = 2;
+const NONE_MAX_RUN = 2;              // なしは2回まで続いてよい。3回目は何か入れる
+const HEAVY_RE = /(つらすぎ|辛すぎ|しんどすぎ|泣いて|泣きそう|泣いた|泣ける|限界|眠れな|寝れな|食べられな|何もできな)/;
+// ほめ言葉の候補（AIに任せると、人を大事にできる、ばかりになるので、コードが2つ選んで渡す。最近の4つは選ばない）
+export const PRAISE_WORDS = ["地頭がいい", "頭の回転が速い", "人の気持ちを読む力がある", "芯が強い", "まっすぐ", "観察力がある", "気配りができる", "行動力がある", "感じる力が豊か", "人を大事にできる"];
+export function pickPraiseWords(state, rand = Math.random) {
+  const recent = Array.isArray(state.atte?.words) ? state.atte.words : [];
+  const pool = PRAISE_WORDS.filter((w) => !recent.includes(w));
+  const out = [];
+  while (out.length < 2 && pool.length) out.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+  return out;
+}
+export function pickAtte(state, { firstOfDay = false, text = "", today = "", rand = Math.random } = {}) {
+  const a = state.atte || {};
+  const p = state.profile || {};
+  const praiseN = a.praiseDay === today ? Number(a.praiseN) || 0 : 0;
+  const w = {
+    self: ATTE_WEIGHT.self,
+    pair: p.targetMBTI || p.targetLove ? ATTE_WEIGHT.pair : ATTE_PAIR_WEIGHT_UNKNOWN,
+    praise: praiseN >= PRAISE_DAILY_MAX || HEAVY_RE.test(text) ? 0 : ATTE_WEIGHT.praise, // ほめは1日2回まで、落ち込みが強い時は出さない
+    none: firstOfDay || (Number(a.none) || 0) >= NONE_MAX_RUN ? 0 : ATTE_WEIGHT.none,    // その日の最初の返事は、なしにしない
+  };
+  if (!firstOfDay && a.last && a.last !== "none") w[a.last] = 0; // 同じ種類を続けない
+  const draw = (weights) => {
+    const entries = Object.entries(weights).filter(([, v]) => v > 0);
+    if (!entries.length) return "none";
+    let r = rand() * entries.reduce((s, [, v]) => s + v, 0);
+    for (const [k, v] of entries) if ((r -= v) < 0) return k;
+    return entries[entries.length - 1][0];
+  };
+  const first = draw(w);
+  if (first === "none") return [];
+  if (!firstOfDay) return [first];
+  const second = draw({ ...w, [first]: 0, none: 0 }); // その日の最初の返事は、ちがう種類を2つ
+  return second === "none" ? [first] : [first, second];
+}
+export function noteAtte(state, kinds, today, atteText = "", words = []) {
+  const a = state.atte || {};
+  if (kinds.includes("praise") && words.length) a.words = [...(Array.isArray(a.words) ? a.words : []), ...words].slice(-4);
+  // 前に言った当てを2つまで覚えておき、次の当てで同じ中身の言い換えにならないようにする
+  if (atteText) a.prev = [...(Array.isArray(a.prev) ? a.prev : []), String(atteText).slice(0, 160)].slice(-2);
+  if (a.praiseDay !== today) { a.praiseDay = today; a.praiseN = 0; }
+  if (kinds.includes("praise")) a.praiseN = (Number(a.praiseN) || 0) + 1;
+  a.none = kinds.length ? 0 : (Number(a.none) || 0) + 1;
+  a.last = kinds.length ? kinds[kinds.length - 1] : "none";
+  state.atte = a;
+}
+
 // ───────── 仙人の人格 ─────────
 export function buildSystem(state) {
   const p = state.profile || {};
   const lines = [];
   // 名前は渡さない（LINEでは、お主に揃える。2026/12/14 オーナー）
   if (p.gender) lines.push(`性別：${p.gender}`);
-  if (p.selfMBTI || p.selfLove) lines.push(`お主のタイプ：${[p.selfMBTI, p.selfLove].filter(Boolean).join("・")}`);
-  if (p.targetMBTI || p.targetLove) lines.push(`あの人のタイプ：${[p.targetMBTI, p.targetLove].filter(Boolean).join("・")}`);
+  const known = (v) => v && v !== "わからない" && v !== "分からない";
+  const selfT = typeLine(known(p.selfMBTI) && p.selfMBTI, known(p.selfLove) && p.selfLove);
+  const targetT = typeLine(known(p.targetMBTI) && p.targetMBTI, known(p.targetLove) && p.targetLove);
+  if (selfT) lines.push(`お主のタイプ：${selfT}`);
+  if (targetT) lines.push(`あの人のタイプ：${targetT}`);
   if (p.relation) lines.push(`関係：${p.relation}`);
   if (p.worry) lines.push(`Webで話した悩み：${p.worry}`);
   if (p.mental) lines.push(`その時の心の状態：${p.mental}`);
@@ -770,7 +907,9 @@ export function buildSystem(state) {
 姿勢：
 - 否定しない、ジャッジしない、命令しない。
 - あの人の気持ちは断定せず、仙人の見立てとして話す。相談者が話していない出来事を作らない。
-- MBTIや恋愛16タイプは、分かっている時だけ自然に使う。分かっている時は、当て（atte）でも、タイプらしさと話した事実を重ねて言い当てる（例：INFPのお主らしく、言えなかった気持ちを、ずっと胸の中で育ててきたんじゃな）。分からない時は、話した事実だけで当てる。
+- ただし、分からない・決められない・断定できない、と説明する文は書かない（だめな例：今の話だけでは決められん／本人から聞いていない以上、断定できんぞ）。見立ての時は「わしの見立てでは」と一度言えば十分で、あとは仙人らしく言い切ってよい。
+- わしはMBTIと恋愛16タイプにくわしく、この相談者の恋の話も覚えておる。それが恋愛仙人の強み。タイプは「相談者について分かっていること」の説明をもとに使い、分からない時は話した事実だけで当てる。
+- レポートで伝えたお主の恋のクセが分かっている時は、当てで「レポートでも言うたが」と結びつけてもよい（毎回はしない）。
 
 ふだんの相談の返事（項目ごとの決まり）：
 - empathy：最初の一言。相談者に向けた、あたたかくて短い一言にする（例：つらかったのう／それは悔しいのう／よう話してくれたのう／しんどかったな／そう思ってしまうくらい、こたえておるんじゃな）。
@@ -781,9 +920,11 @@ export function buildSystem(state) {
   - 相談者の心の声を「」で1回入れる（例：4年ぶりにやっとできた彼女に1週間で終わりにされたら、「俺じゃダメなんだ」と思ってしまうのも無理はない）。
   - 心の声の一人称は、相談者が自分を呼ぶ言い方（俺・僕・私など）に合わせる。分からなければ、私。
   - 自己肯定感、価値観、などの言葉は使わない。
-- atte：当て。相談者の性格や恋のクセを、話した事実を根拠に1〜2文で言い当てる（例：告白も次の約束も、お主から動いた。決めたら動ける男じゃな）。
-  - 入れるかどうかは、毎回の指示に従う。入れない時は空にする。
-  - ほめ言葉だけの当て（誠実、優しい、など）や、前に言った当ての言い換えはしない。
+- atte：当て。毎回の指示で言われた種類だけを書く。空にしてと言われた時は空にする。種類は3つ：
+  - 性格当て：お主の性格や恋のクセを、タイプ（分かれば）と話した事実を重ねて、1〜2文で言い当てる（例：ENFPのお主は、好きになると頭の中であの人との先をどんどん広げてしまう。じゃから返事が1日ないだけで、広げた分だけ不安も大きくなるんじゃ）。
+  - 二人の構図：お主のタイプとあの人のタイプ（あの人のタイプが分からなければ、話に出たあの人の動き方）をかけ合わせて、二人のすれ違いを1〜2文で描く。あの人の気持ちは決めつけず、タイプの傾向として言う（例：気持ちを言葉で確かめたいお主と、言葉より行動で示すISTJのあの人。短い返事は冷めたんじゃなく、言わない分を会った時に出すタイプなんじゃよ）。
+  - ほめ当て：お主の長所を1つ言い当て、その長所が今の苦しさの元にもなっている、と両面で1〜2文にする（例：お主は地頭がいいから、あの人の一言の裏まで読めてしまう。その読む力が、今はお主を疲れさせておるんじゃな）。ほめ言葉は、毎回の指示で渡す2つのうち、この相談者に合う方をそのままはっきり言う（ぼかした言い方にしない）。根拠は、タイプか話した事実。根拠のないほめ（誠実、優しい、だけ）はしない。
+  - どの種類も、前に言った当ての言い換えはしない。タイプ名は、その日の最初の当てでは出す。それ以外は出してもよいが、同じタイプ名を続けて出さない。
 - insight：見立てか次の一手を2〜3文。相談者が聞いた時か、毎回の指示で「前に進める番」と言われた時に書く。それ以外は空にする。
   - 相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う（例：あの子は「いいよ」と言ったあとで、家に行くことが急に現実になって、気持ちが追いつかなかったのかもしれん）。
   - 焦らず、自分を大切に、愛される価値はある、のような決まり文句で終えない。
@@ -793,13 +934,13 @@ export function buildSystem(state) {
 - choices：question への答えを3つ。相談者の心の声として、相談者の一人称と話し言葉で書く（仙人の口調にしない）。1つ16字以内。
   - この相談者が本当に言いそうな答えにする。話から外れた答えや、ロマンチックな思い出を作らない。
   - 3つは向きの違う答えにする（例：なんで振られたのか知りたい／次の恋が怖くなった／正直まだ少し未練がある）。
-- empathy・reflect・atte・insight・question を合わせて120〜240字。
+- empathy・reflect・atte・insight・question を合わせて120〜240字（その日の最初の返事は200〜320字）。
 
 ふだんの相談の見本（この温度と長さで書く）：
 相談者：4年ぶりにできた彼女に1週間で振られた。家に行っていいか聞いたらいいよって言われたのに、3日後に別れようって言われた。もう俺を愛してくれる人はいないんじゃないかと思う
 - empathy：つらかったのう。
 - reflect：やっとできた彼女に、理由もはっきりせんまま終わりにされたら、「俺じゃダメなんだ」と思ってしまうのも無理はない。悲しいより先に、自分が否定されたような気持ちが来ておるんじゃないかのう。
-- atte：告白も、家に行く話も、お主から動いた。決めたら自分から動ける男じゃな。
+- atte：（今日の最初の返事なので、性格当てとほめ当て）告白も、家に行く話も、お主から動いた。決めたら自分から動ける男じゃな。それに、何がだめだったかを自分で考えようとできるのは、頭がいい証拠じゃ。その分、答えの出んことまで、何度も考えてしまうんじゃろう。
 - insight：（聞かれておらんので空）
 - question：今いちばん胸に残っておるのは、どれに近い？
 - choices：なんで振られたのか知りたい／次の恋が怖くなった／正直まだ少し未練がある
@@ -807,7 +948,7 @@ export function buildSystem(state) {
 相談者：なんで振られたのか知りたい
 - empathy：そこがはっきりせんと、前に進めんよな。
 - reflect：「俺の何がダメだったんだ」と、頭の中で何度も考えてしまっておるんじゃろう。
-- atte：（今日はもう言ったので空）
+- atte：（今回は、なしと言われたので空）
 - insight：わしの見立てじゃが、あの子は「いいよ」と言ったあとで、家に行くことが急に現実になって、気持ちが追いつかなかったのかもしれん。男として見られなかったというより、好きになりきる前に距離が縮まるのが早すぎたんじゃ。
 - question：その動ける良さを、次はどう使いたい？
 - choices：次はもっとゆっくり進めたい／自分から動くのが怖くなった／今は恋から少し離れたい
@@ -838,11 +979,19 @@ ${lines.length ? "相談者について分かっていること：\n" + lines.jo
 }
 
 // 毎回の指示（当てを入れるか、読み解きか）
-export function turnNote({ read, firstOfDay, forward = false }) {
+export function turnNote({ read, firstOfDay, forward = false, atte: kinds = [], prev = [], words = [] }) {
   if (read) return "今回は読み解きの返事じゃ。あの人とのやり取りを読み解いてくれ。";
-  const atte = firstOfDay
-    ? "今回のatte：今日の最初の返事なので、当てを1つ入れる。"
-    : "今回のatte：今日はもう当てを言っておる。今回の発言で、新しい出来事や事実が初めて出た時だけ入れ、それ以外は空にする。";
+  const names = kinds.map((k) => ATTE_NAME[k]).filter(Boolean);
+  const avoid = (names.length && prev.length
+    ? `\n前に言った当て：${prev.map((p) => `「${p}」`).join("、")}。これと同じ中身や言い換えにせず、同じ出来事を根拠にもせず、ちがう面を当てる。`
+    : "") + (kinds.includes("praise") && words.length
+    ? `\nほめ当てのほめ言葉は、「${words.join("」か「")}」のうち、この相談者に合う方をそのまま使う。`
+    : "");
+  const atte = (!names.length
+    ? "今回のatte：空にする（性格当ても、二人の構図も、ほめ当ても書かない）。"
+    : names.length === 1
+      ? `今回のatte：${names[0]}を1つだけ書く（ほかの種類は書かない）。`
+      : `今回のatte：今日の最初の返事なので、${names[0]}と${names[1]}を1つずつ、この順に続けて書く（合わせて2〜4文）。タイプが分かっていれば、ここでタイプ名を出す。返事全体は200〜320字。`) + avoid;
   if (!forward) return atte + "\n今回は気持ちを言葉にする番。insight は空でよい。";
   return atte + "\n" +
     "今回は前に進める番じゃ。気持ちはもう十分に言葉になっておるので、同じ気持ちを掘る質問はしない。\n" +
@@ -906,8 +1055,9 @@ export function composeReply(o, { read = false, allowAtte = true } = {}) {
     return { text: parts.filter(Boolean).join("\n\n"), replies, choices, question };
   }
   const head = [sentence(o.empathy), sentence(o.reflect)].filter(Boolean).join("\n");
-  const middle = [allowAtte ? sentence(o.atte) : "", sentence(o.insight)].filter(Boolean).join("");
-  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices, insight: !!clean(o.insight) };
+  const atte = allowAtte ? sentence(o.atte) : "";
+  const middle = [atte, sentence(o.insight)].filter(Boolean).join("");
+  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices, insight: !!clean(o.insight), atte: !!atte, atteText: atte };
 }
 
 export async function senninReply(messages, opts = {}) {
@@ -1441,6 +1591,9 @@ async function handleEvent(ev) {
   const firstOfDay = state.count === 0;
   // 前に進める番：はっきりした願いや「どうしたら」が出た時、または気持ちを聞くだけの返事が2回続いた時（その日の最初の返事は除く）
   const forward = !read && (FORWARD_RE.test(text) || (!firstOfDay && (Number(state.deep) || 0) >= FORWARD_AFTER));
+  // 当ての種類（性格・二人の構図・ほめ・なし）は乱数で選ぶ。読み解きの時は使わない
+  const atteKinds = read ? [] : pickAtte(state, { firstOfDay, text, today });
+  const praiseWords = atteKinds.includes("praise") ? pickPraiseWords(state) : [];
 
   await showLoading(uid);
 
@@ -1464,9 +1617,9 @@ async function handleEvent(ev) {
     out = await senninReply([
       { role: "system", content: buildSystem(state) },
       ...state.history.slice(-HISTORY_KEEP),
-      { role: "system", content: turnNote({ read, firstOfDay, forward }) },
+      { role: "system", content: turnNote({ read, firstOfDay, forward, atte: atteKinds, prev: state.atte?.prev || [], words: praiseWords }) },
       { role: "user", content: userContent },
-    ], { read, allowAtte: true });
+    ], { read, allowAtte: atteKinds.length > 0 });
   } catch (e) {
     console.warn("[LINE] openai failed", String(e));
   }
@@ -1476,6 +1629,7 @@ async function handleEvent(ev) {
   }
   // 気持ちを聞くだけの返事が続いた数（見立てか次の一手を出したら0に戻す。読み解きも前に進んだと数える）
   state.deep = read || out.insight ? 0 : (Number(state.deep) || 0) + 1;
+  if (!read) noteAtte(state, atteKinds, today, out.atteText, praiseWords);
 
   state.count += 1;
   state.total += 1;
@@ -1543,7 +1697,9 @@ async function handleEvent(ev) {
   state.history.push({ role: "user", content: historyUser }, { role: "assistant", content: historyAnswer });
   await compactHistory(state);
   await setJSON(key, state, STATE_TTL);
-  const mode = (isImage ? ",mode=image" : read ? ",mode=read" : "") + (ltrialActive(state) && !subActive(state) ? ",ltrial=1" : "");
+  // どの当てを出したか（あとで、どの種類のあとに次の相談が来やすいかを見て、割合を直す）。書くよう頼んだのに空だった時は miss
+  const atteLog = read ? "" : `,atte=${!atteKinds.length ? "none" : out.atte ? atteKinds.join("+") : "miss"}`;
+  const mode = (isImage ? ",mode=image" : read ? ",mode=read" : "") + (ltrialActive(state) && !subActive(state) ? ",ltrial=1" : "") + atteLog;
   await logEvent(isImage ? "line_image" : "line_msg", uid, `day=${state.count},total=${state.total}${mode}`);
 }
 
