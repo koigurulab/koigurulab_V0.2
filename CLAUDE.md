@@ -248,7 +248,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 | `line_open` | LINEを開くリンクを押した時 | `with_code, location` |
 | `line_sub_page` | 月額の申し込み後などのページ（line-sub.html）を開いた時 | `state: done/cancel/expired/portal, trial: 0/1` |
 | `line_sub_back` | そのページの「LINEに戻る」ボタン | `state` |
-| `paid_data_missing` | 決済後の画面で設計図が見つからず、完全版を作れなかった時（ブランチ claude/paid-restore、マージ後〜） | `tier` |
+| `paid_data_missing` | 決済後の画面で設計図が見つからず、完全版を作れなかった時（2026/12/15〜） | `tier` |
 | `paid_restore` | 設計図が無い画面で、サーバーに置いた設計図を取り出そうとした時（同上） | `ok: 1/0` |
 
 ---
@@ -374,7 +374,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
   - しばらくやらない：値下げ／モデルを戻す／LINEの新しい有料プラン（7日パスなど）／TikTok の本数を増やす
   - 60日の1人あたり利益（Web＋LINE、返金・手数料・AI費用を引く）は測れない：無料レポートのログに token が無い、Web と LINE の同じ人を結ぶ印が無い（合言葉のログにも Web の token を残していない）、AI 費用は月の合計だけ、12/4から60日たっていない、LINE の月額が0件。目安：12/1〜12/14 は売上¥7,960（¥3,980×2）−手数料約¥570−OpenAI $9.45（約¥1,450）＝粗利約¥5,900、無料レポートの約165人で割って1人約¥35。返金・チャージバックは12月0件（返金は1月の¥480×3だけ、チャージバックは0件）
 - 12/13 00:07 の¥3,980（PayPay）の人は完全版を受け取れていない可能性が高い（12/15 GA4 で確認）：paid-success に来たのは12/13 0時台の1回だけで、そのセッションはこのサイトに初めて来た新規ユーザー（＝相談したのと別のブラウザ。PayPay アプリから戻る時に変わったと見る）、滞在約6秒、その後一度も開いていない、paid_report_complete なし（23時台の2回はClaudeの確認用）。この時の仕組みでは設計図は相談したブラウザの localStorage にしかなく、別のブラウザでは「この端末にレポートの元データが見当たらん」と復旧の手順（元のブラウザで決済後のURLを開き直す）が出るだけ。この人の設計図はサーバーに無いので、直すには元のブラウザで開き直してもらうしかない。お詫びのメール（Stripe の顧客メール宛て）を送るか、返金するかはオーナーの判断待ち
-  - 修正（ブランチ claude/paid-restore、オーナーのOK待ち）：chat.html の startCheckout が設計図も送り、create-checkout-session が Stripe の画面を作れた時に koi:paidsrc:{token} に7日間置く（置けなくても決済は止めない）。paid-success は設計図が無い時だけ verify-paid に restore:true を送り、支払い済みで token が決済と一致した時だけ設計図を返して localStorage に入れ、そのまま完全版を作る。元のブラウザで開き直す今の復旧はそのまま。GA4 に paid_restore（ok=1/0）と paid_data_missing（tier）を足した（購入数との差で受け取れなかった人が分かる）。プライバシーポリシーに設計図の7日間の保存を追記。仮のテスト /home/claude/tests/paid_restore.test.mjs（決済で置く・おかしなtokenでも決済は止めない・未払い/別のtokenには返さない・置いていなければ restored:false）
+  - 修正（ブランチ claude/paid-restore、12/15 13:04 オーナーOKで main へ）：chat.html の startCheckout が設計図も送り、create-checkout-session が Stripe の画面を作れた時に koi:paidsrc:{token} に7日間置く（置けなくても決済は止めない）。paid-success は設計図が無い時だけ verify-paid に restore:true を送り、支払い済みで token が決済と一致した時だけ設計図を返して localStorage に入れ、そのまま完全版を作る。元のブラウザで開き直す今の復旧はそのまま。GA4 に paid_restore（ok=1/0）と paid_data_missing（tier）を足した（購入数との差で受け取れなかった人が分かる）。プライバシーポリシーに設計図の7日間の保存を追記。仮のテスト /home/claude/tests/paid_restore.test.mjs（決済で置く・おかしなtokenでも決済は止めない・未払い/別のtokenには返さない・置いていなければ restored:false）
 
 ### TikTok（2026/12/11 の振り返りと 12/12〜12/18 の案）
 - 12/5〜12/10：MBTIの20:00は6本で中央値11,500（前の週は5,000）。直近7日の再生17.2万（前の週の約2.5倍）、プロフィール表示2,020（約2.9倍）、流入はおすすめ86%
