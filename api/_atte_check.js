@@ -187,7 +187,7 @@ export async function runCheck(q) {
       const s = await ownerState();
       if (!s) return { found: false };
       const h = s.history || [];
-      const userIdx = h.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0).slice(-4);
+      const userIdx = h.map((m, i) => (m.role === "user" && !/^ギフト/.test(m.content) ? i : -1)).filter((i) => i >= 0).slice(-4);
       if (!userIdx.length) return { found: true, empty: true };
       const prior = h.slice(0, userIdx[0]);
       const turns = userIdx.map((i) => h[i].content);
