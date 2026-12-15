@@ -1,4 +1,5 @@
 import { modelFor, chatParams, openaiChat } from "./_openai.js";
+import { checkSummary, saveOut, loadOut, captureRes } from "./_resume_check.js";
 
 // 長い生成があるので上限を明示（Vercel の上限 300 秒）
 export const config = { maxDuration: 300 };
@@ -19,7 +20,7 @@ const RESUMABLE = new Set(["error", "stall"]);
 const RESUME_NOTE = "通信が途中で切れた。上の文章の続きを、切れたところ（文の途中なら、その文の続き）からそのまま書いてください。すでに書いた部分は繰り返さない。前置き・断り書き・見出しのやり直しは書かない。";
 
 // 1回分のストリーミング。結果は { reason: "done" | "no_first" | "stall" | "deadline" | "http_xxx" | "error", wrote, text }
-async function streamOnce(reqBody, { apiKey, res, started }) {
+async function streamOnce(reqBody, { apiKey, res, started, cutAt = 0 }) {
   const ctrl = new AbortController();
   let wrote = 0;
   let text = "";
@@ -61,6 +62,7 @@ async function streamOnce(reqBody, { apiKey, res, started }) {
             wrote += delta.length;
             text += delta;
             arm();
+            if (cutAt && text.length >= cutAt) { ctrl.abort(); return { reason: "error", wrote, text, detail: "test_cut" }; } // 確認用：わざと切る
           }
         } catch {
           // ignore
@@ -75,15 +77,21 @@ async function streamOnce(reqBody, { apiKey, res, started }) {
 }
 
 // /api/free-report-stream.js
-export default async function handler(req, res) {
+export default async function handler(req, realRes) {
+  let res = realRes;
+  // 確認用（本番では動かない）：GET ?check=run&cut=800&tag=a で、テストモードBの相談内容で設計図→無料レポートをわざと cut 字で切って続き書きさせ、結果を返す。?check=get&tag=a で読み直し
+  const check = process.env.VERCEL_ENV !== "production" && req.method === "GET" && req.query?.check ? { cut: Number(req.query.cut) || 0, tag: String(req.query.tag || "a").slice(0, 20) } : null;
+  if (check && req.query.check === "get") return realRes.status(200).json(await loadOut(check.tag));
+  let checkSj = null;
+  if (check) { checkSj = await checkSummary(req.query.fresh === "1"); res = captureRes(); }
   try {
-    if (req.method !== "POST") return res.status(405).send("Method not allowed");
+    if (!check && req.method !== "POST") return res.status(405).send("Method not allowed");
 
     const rawKey = process.env.OPENAI_API_KEY;
     if (!rawKey) return res.status(500).send("Missing OPENAI_API_KEY");
     const apiKey = rawKey.trim();
 
-    const summaryJson = req.body || {};
+    const summaryJson = checkSj || req.body || {};
     if (!summaryJson || typeof summaryJson !== "object") {
       return res.status(400).send("Invalid body. Expected summaryJson object.");
     }
@@ -193,7 +201,7 @@ D) しんどさの正体（1〜2文）：このクセが長引かせる理由を
     let written = "";
     let last = null;
     for (let i = 0; i < models.length; i++) {
-      last = await streamOnce(makeBody(models[i]), { apiKey, res, started });
+      last = await streamOnce(makeBody(models[i]), { apiKey, res, started, cutAt: check && i === 0 ? check.cut : 0 });
       total += last.wrote;
       written += last.text;
       if (last.reason === "done") break;
@@ -217,6 +225,11 @@ D) しんどさの正体（1〜2文）：このクセが長引かせる理由を
     }
     if (last?.reason !== "done") res.write(total > 0 ? CUT_NOTE : FAIL_NOTE);
     res.end();
+    if (check) {
+      const o = { cut: check.cut, firstLen: written.length, total: res.out.length, ms: Date.now() - started, last: last?.reason, model: M.model, out: res.out };
+      await saveOut(check.tag, o);
+      return realRes.status(200).json(o);
+    }
   } catch (err) {
     console.error("[free-report-stream] error:", err);
     try {
