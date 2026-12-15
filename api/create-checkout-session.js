@@ -1,4 +1,36 @@
 // /api/create-checkout-session.js
+
+// 2026/12/13 に、PayPay で払った人が別のブラウザで決済後の画面に戻り、相談の設計図（localStorage）が見つからず、
+// 完全版を受け取れなかった。決済の画面を作る時に設計図を7日間サーバーに置き、決済後の画面で見つからない時は
+// verify-paid が支払いを確かめてから返す（koi:paidsrc:{token}）。置けなくても決済は止めない
+const KV_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim();
+const KV_TOKEN = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+const PAIDSRC_TTL = 60 * 60 * 24 * 7;
+const TOKEN_RE = /^[A-Za-z0-9_-]{8,80}$/;
+async function keepSummary(token, summaryJson) {
+  if (!KV_URL || !KV_TOKEN || !TOKEN_RE.test(token)) return false;
+  if (!summaryJson || typeof summaryJson !== "object" || Array.isArray(summaryJson)) return false;
+  const s = JSON.stringify(summaryJson);
+  if (s.length < 20 || s.length > 120000) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    const r = await fetch(KV_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${KV_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify(["SET", `koi:paidsrc:${token}`, s, "EX", String(PAIDSRC_TTL)]),
+      signal: ctrl.signal,
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok && !j.error;
+  } catch (e) {
+    console.warn("[checkout] keep summary failed", String(e));
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -9,7 +41,7 @@ export default async function handler(req, res) {
     if (!stripeSecretKey) return res.status(500).json({ error: "Missing STRIPE_SECRET_KEY" });
     if (!appUrl) return res.status(500).json({ error: "Missing NEXT_PUBLIC_APP_URL" });
 
-    const { token, tier } = req.body || {};
+    const { token, tier, summaryJson } = req.body || {};
     if (!token || typeof token !== "string") {
       return res.status(400).json({ error: "Invalid body. Expected { token }" });
     }
@@ -61,7 +93,8 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: "Stripe API error", detail: data });
     }
 
-    return res.status(200).json({ url: data.url });
+    const kept = await keepSummary(token, summaryJson);
+    return res.status(200).json({ url: data.url, kept });
   } catch (err) {
     return res.status(500).json({ error: "Unexpected server error", detail: String(err) });
   }

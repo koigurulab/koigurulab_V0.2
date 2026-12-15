@@ -2204,10 +2204,16 @@ function restoreFromDraft(draft) {
 }
 
 async function startCheckout(token, tier) {
+  // 決済のあと別のブラウザで戻っても完全版を作れるよう、設計図も渡す（サーバーに7日間。2026/12/15〜）
+  let summaryJson = null;
+  try {
+    const s = JSON.parse(localStorage.getItem(`koi_session_${token}`) || "null");
+    summaryJson = (s && s.summaryJson) || JSON.parse(localStorage.getItem(`koi_summaryJson_${token}`) || "null");
+  } catch (_) { summaryJson = null; }
   const r = await fetch("/api/create-checkout-session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, tier: tier || "980" }),
+    body: JSON.stringify({ token, tier: tier || "980", summaryJson }),
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`checkout-session error: ${r.status} ${text}`);
