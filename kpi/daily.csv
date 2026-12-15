@@ -1,0 +1,7 @@
+date,purchases,web_revenue,tier_980,tier_1980,tier_3980,new_subs,subs_active,sub_cancels,refunds,line_followers,line_blocks,runtime_errors,site_ok,source,note
+2026-12-02,1,1980,0,1,0,0,0,0,0,,,,,Stripe,8月以来の購入
+2026-12-04,1,3980,0,0,1,0,0,0,0,,,,,Stripe,
+2026-12-06,0,0,0,0,0,0,0,0,0,66,23,,,Stripe/LINE,友だち全員へお知らせ
+2026-12-12,0,0,0,0,0,0,0,0,0,68,24,,,Stripe/LINE,
+2026-12-13,1,3980,0,0,1,0,0,0,0,,,,,Stripe,PayPay。完全版を受け取れていない（CLAUDE.md 8章）
+2026-12-14,0,0,0,0,0,0,0,0,0,71,25,,,Stripe/LINE(前日分),
