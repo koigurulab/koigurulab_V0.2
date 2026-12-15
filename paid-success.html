@@ -1179,10 +1179,17 @@
       const vres = await fetch("/api/verify-paid", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: sessionId, token }),
+        // 設計図がこのブラウザに無い時だけ、支払いを確かめたうえでサーバーに置いた設計図をもらう（2026/12/15〜）
+        body: JSON.stringify({ session_id: sessionId, token, restore: !loadSummary(token) }),
       });
 
       const vdata = await vres.json().catch(() => null);
+      if (vdata && vdata.ok === true && "restored" in vdata) {
+        if (vdata.restored && vdata.summaryJson && typeof vdata.summaryJson === "object") {
+          try { localStorage.setItem(`koi_summaryJson_${token}`, JSON.stringify(vdata.summaryJson)); } catch (_) {}
+        }
+        if (typeof gtag === "function") gtag("event", "paid_restore", { ok: vdata.restored ? 1 : 0 });
+      }
 
       if (!vres.ok || !vdata || vdata.ok !== true) {
         dotsEl.classList.add("is-hidden");
@@ -1257,6 +1264,8 @@ if (!localStorage.getItem(gaPurchaseKey) && typeof gtag === "function") {
     if (!summaryJson) {
       clearProgressTimers();
       dotsEl.classList.add("is-hidden");
+      // 設計図が見つからず完全版を作れなかったことを記録（購入数との差で、受け取れなかった人が分かる）
+      if (typeof gtag === "function") gtag("event", "paid_data_missing", { tier });
 
       statusTextEl.textContent = "この端末にレポートの元データが見当たらん…。下の手順で復旧してくれ。";
 

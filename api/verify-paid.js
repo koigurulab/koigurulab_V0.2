@@ -4,6 +4,28 @@
 //   ...paid-success.html?token=...&session_id={CHECKOUT_SESSION_ID}
 // を付けていること（session_id がURLに来る）
 
+// 決済後の画面に設計図が無い時（別のブラウザで戻った時など）、支払いを確かめてから、
+// create-checkout-session が7日間置いた設計図（koi:paidsrc:{token}）を返す（restore: true の時だけ）
+const KV_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim();
+const KV_TOKEN = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+async function loadKeptSummary(token) {
+  if (!KV_URL || !KV_TOKEN || !/^[A-Za-z0-9_-]{8,80}$/.test(String(token || ""))) return null;
+  try {
+    const r = await fetch(KV_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${KV_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify(["GET", `koi:paidsrc:${token}`]),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error || !j.result) return null;
+    const sj = JSON.parse(j.result);
+    return sj && typeof sj === "object" ? sj : null;
+  } catch (e) {
+    console.warn("[verify-paid] restore failed", String(e));
+    return null;
+  }
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== "POST") {
@@ -16,7 +38,7 @@ export default async function handler(req, res) {
       return res.status(500).json({ ok: false, error: "Missing STRIPE_SECRET_KEY" });
     }
 
-    const { session_id, token } = req.body || {};
+    const { session_id, token, restore } = req.body || {};
     if (!session_id || typeof session_id !== "string") {
       return res.status(400).json({ ok: false, error: "Invalid body. Expected { session_id, token? }" });
     }
@@ -108,8 +130,11 @@ export default async function handler(req, res) {
     }
 
     // ここまで通ったら「支払い完了」判定
+    // 設計図が手元に無い画面には、支払い済みのこの決済に結びついた設計図を返す
+    const summaryJson = restore === true && token ? await loadKeptSummary(token) : null; // token は上で決済と一致を確かめ済み
     return res.status(200).json({
       ok: true,
+      ...(restore === true ? { restored: !!summaryJson, summaryJson: summaryJson || undefined } : {}),
       payment_status: paymentStatus,
       status,
       // フロント側で必要なら参照できるように最小限返す
