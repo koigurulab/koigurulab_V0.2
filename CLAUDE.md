@@ -478,6 +478,7 @@ Free Report → Purchase CVR: 11.0%
 - オーナー決定（12/15）：2027/6末まで新規事業に手を広げず、恋愛仙人の集客・収益化に集中。目標は月30万円を安定して出すこと。オーナーの作業は1日1時間まで
 - 台帳は kpi/（README.md に定義と運用）。目標 targets.csv（30万ライン＝plan、修正ライン＝floor）、実績 daily / weekly / monthly.csv、施策の台帳 experiments.csv、作業時間 hours.csv。一覧は `python3 tools/kpi/kpi_report.py --write` で kpi/KPI.md に作る。kpi/ は .vercelignore で本番に出さない
 - 提案のルール：①改善するKPI ②期待される効果 ③実装・運用コスト ④検証方法と判定日 ⑤他より優先する理由、を必ず書き、experiments.csv に1行足す。技術的に面白いだけの機能は出さない
+- 週次PDCAの指示を新しくした（12/15 20:2x オーナーの依頼。定期実行「恋愛仙人 週次PDCA（投稿予約つき）」trig_01HLjVBWzS9DDq528Rre2Kx9、毎週土曜 7:48、オーナーのMacが要る）。中身：正本は CLAUDE.md と kpi/／Check にスプシ（A・B・R・S列だけ）と GA4 の paid_data_missing・paid_restore、¥3,980の方（token f917c7a9）が受け取れたかと返信の有無（読むだけ）／判定に experiments.csv（E01は12/19、未達なら¥1,980の見本をブランチまで作ってOK待ち）／しばらくやらない5つ（値下げ・モデルを戻す・LINEの新有料プラン・TikTokの本数増・動画）／投稿は TikTok 1日1本20:00の7本（うち会話実演2本）、Instagram、X 21:00と12:30。占いばあやはオーナーが再開と言うまで予約しない／記録は weekly.csv・experiments.csv・hours.csv → kpi_report.py → main／報告の最後に作業時間を聞く。毎朝の見回り（daily.csv の記入）と月次レビューの指示はこの時は触っていない
 
 ### 自律運用のルール（2026/12/7 オーナー決定）
 - Claude は指示を待たずに改善と集客を回す。定期作業：毎朝の見回り（恋愛仙人 毎朝の見回り）、毎週土曜のPDCA（恋愛仙人 週次PDCA）。オーナーの手間は週5〜10分、OKがほしいことは週1通にまとめる
