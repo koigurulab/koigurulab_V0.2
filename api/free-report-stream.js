@@ -226,7 +226,7 @@ D) しんどさの正体（1〜2文）：このクセが長引かせる理由を
     if (last?.reason !== "done") res.write(total > 0 ? CUT_NOTE : FAIL_NOTE);
     res.end();
     if (check) {
-      const o = { cut: check.cut, firstLen: written.length, total: res.out.length, ms: Date.now() - started, last: last?.reason, model: M.model, out: res.out };
+      const o = { cut: check.cut, firstLen: written.length, total: res.out.length, ms: Date.now() - started, last: last?.reason, model: M.model, seam: res.out.slice(Math.max(0, written.length - 80), written.length) + "｜ここで切った｜" + res.out.slice(written.length, written.length + 80), out: res.out };
       await saveOut(check.tag, o);
       return realRes.status(200).json(o);
     }
