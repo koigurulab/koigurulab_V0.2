@@ -4,3 +4,5 @@ dev-report.html
 api/dev-paid-report.js
 # 開発メモ（売上・戦略を含むので公開しない）
 CLAUDE.md
+# KPIの台帳（売上・目標を含むので公開しない）
+kpi/
