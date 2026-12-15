@@ -469,6 +469,7 @@ Free Report → Purchase CVR: 11.0%
 - 必ずOKを待つ：お金を使うこと（プランの格上げ・広告など）、値段やプランの変更、Stripeの商品の変更、LINEの一斉送信・プッシュ、決済と生成の流れ（api/ の決済・生成、chat.html の対話と購入画面、paid-success.html、line-webhook.js の月額の部分）の変更、新しいアカウントを作ること、データの削除
 - 安全確認の仕組みが止めた操作は無理に進めず、OKリストに入れる
 - オーナーへの報告・チャットはふつうの口調で書く（2026/12/11 オーナーの指示）。仙人の言葉（わし、お主、〜じゃ）はサイト・LINE・投稿の文章だけに使う
+- オーナーへの報告・チャット・作業のあとの最後の返信は、すべて日本語で書く（英語で書かない。2026/12/15 オーナーの指示。定期実行の最後の返信が英語になることが続いた）
 - やらない：暗号資産の採掘（Vercelの規約で禁止、2026年は採算割れ）、売買Bot（Claudeは売買を実行しない）
 
 ---
@@ -611,7 +612,7 @@ IAP:            expo-in-app-purchases
    - GPT-6 は推論レベル none 以外だと max_completion_tokens に推論分が含まれる。temperature は渡せない（_openai.js の chatParams が自動で切り替える）
 0. **設計図の時間切れ（2026/12/6 14:10 に1回、/api/paid-summary が300秒で止まった）**: 原因は特定できず（Hobbyはログが1時間で消える）。OpenAIの遅れか、出力の上限なしで書き続けたかのどちらか。両方に効くよう、_openai.js の openaiJSON で1回110秒で打ち切って1回やり直す（5xx・429・時間切れ・JSON破損のみ）＋出力の上限16,000（推論込み20,000）。付録（/api/paid-tools）にも上限20,000（推論込み24,000）をつけた。あきらめた時は console.error を出すので get_runtime_errors に残る
 0. **無料レポートの時間切れ（2026/12/11 1:50〜2:00 に2回、/api/free-report-stream が300秒で止まった）**: 止まると通信が切れて画面がエラーになり、購入画面に進めない。原因は特定できず。同日、出力の上限10,000、最初の文字が45秒来なければ CHAT のモデル（gpt-6-luna）で1回やり直し、書き始めて45秒止まった時と270秒たった時はそこまでで締めの一言を足して終える（購入画面へは進む）ようにした。止まった時は console.error（[free-report-stream] … stopped: no_first/stall/deadline）が get_runtime_errors に残る
-   - 12/15 01:25 JST、書き始めて816字（約18秒）のところで OpenAI との通信が切れ（stopped: error … terminated）、その人の無料レポートは【はじめに】の途中＋締めの断り書きだけになった（【有料版で分かること】も出ていない）。ブランチ claude/free-report-resume：書き始めてから切れた（error）・止まった（stall）時は、書いたところまでを assistant として渡し、同じモデルで1回だけ続きを書かせる（残り時間が FIRST_TOKEN_MS 以上ある時だけ。deadline では頼まない）。続きが書けた時は console.warn（get_runtime_errors には出ない）、続きも止まった時は console.error（… → resume stopped: …）。仮のテスト /home/claude/tests/free_report_resume.test.mjs（7本）。生成の流れの変更なのでオーナーのOK待ち
+   - 12/15 01:25 JST、書き始めて816字（約18秒）のところで OpenAI との通信が切れ（stopped: error … terminated）、その人の無料レポートは【はじめに】の途中＋締めの断り書きだけになった（【有料版で分かること】も出ていない）。ブランチ claude/free-report-resume：書き始めてから切れた（error）・止まった（stall）時は、書いたところまでを assistant として渡し、同じモデルで1回だけ続きを書かせる（残り時間が FIRST_TOKEN_MS 以上ある時だけ。deadline では頼まない）。続きが書けた時は console.warn（get_runtime_errors には出ない）、続きも止まった時は console.error（… → resume stopped: …）。仮のテスト /home/claude/tests/free_report_resume.test.mjs（7本）。12/15 09:3x JST オーナーOK（「マージして」）で main へ。本物のモデルで続きのつなぎ目が自然かは未確認（この環境からはサイトにPOSTできず、通信を切る試しができない）。続きが働いた時は warn なので、毎朝の見回りでは「resume stopped」のエラーが出ていないかを見る
 0. **有料APIに決済確認がない**: /api/paid-report と /api/paid-tools は summaryJson さえあれば誰でも呼べる（決済後ページ側はStripeで検証済み）。必要ならAPI側でもsession_idを検証する
 0. **プライバシーポリシー・特商法表記が未掲載**: 相談内容（悩み・心の状態）を /api/log 経由でGoogleスプレッドシートに保存している
 
