@@ -1849,6 +1849,11 @@ async function broadcastStats(req, res) {
 }
 
 export default async function handler(req, res) {
+  // 確認用ブランチだけ：本番以外で、今と新しい指示の読み比べ（main には入れない）
+  if (req.method === "GET" && req.query?.check && process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") {
+    const { runCheck } = await import("./_atte_check.js");
+    return res.status(200).json(await runCheck(req.query));
+  }
   if (req.method === "GET" && (req.query?.cron === "remind" || /vercel-cron/i.test(String(req.headers?.["user-agent"] || "")))) {
     try {
       return await remindCron(req, res);
