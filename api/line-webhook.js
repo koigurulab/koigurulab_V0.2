@@ -852,8 +852,10 @@ export function pickAtte(state, { firstOfDay = false, text = "", today = "", ran
   const second = draw({ ...w, [first]: 0, none: 0 }); // その日の最初の返事は、ちがう種類を2つ
   return second === "none" ? [first] : [first, second];
 }
-export function noteAtte(state, kinds, today) {
+export function noteAtte(state, kinds, today, atteText = "") {
   const a = state.atte || {};
+  // 前に言った当てを2つまで覚えておき、次の当てで同じ中身の言い換えにならないようにする
+  if (atteText) a.prev = [...(Array.isArray(a.prev) ? a.prev : []), String(atteText).slice(0, 160)].slice(-2);
   if (a.praiseDay !== today) { a.praiseDay = today; a.praiseN = 0; }
   if (kinds.includes("praise")) a.praiseN = (Number(a.praiseN) || 0) + 1;
   a.none = kinds.length ? 0 : (Number(a.none) || 0) + 1;
@@ -911,7 +913,7 @@ export function buildSystem(state) {
 - atte：当て。毎回の指示で言われた種類だけを書く。空にしてと言われた時は空にする。種類は3つ：
   - 性格当て：お主の性格や恋のクセを、タイプ（分かれば）と話した事実を重ねて、1〜2文で言い当てる（例：ENFPのお主は、好きになると頭の中であの人との先をどんどん広げてしまう。じゃから返事が1日ないだけで、広げた分だけ不安も大きくなるんじゃ）。
   - 二人の構図：お主のタイプとあの人のタイプ（あの人のタイプが分からなければ、話に出たあの人の動き方）をかけ合わせて、二人のすれ違いを1〜2文で描く。あの人の気持ちは決めつけず、タイプの傾向として言う（例：気持ちを言葉で確かめたいお主と、言葉より行動で示すISTJのあの人。短い返事は冷めたんじゃなく、言わない分を会った時に出すタイプなんじゃよ）。
-  - ほめ当て：お主の長所を1つ言い当て、その長所が今の苦しさの元にもなっている、と両面で1〜2文にする（例：お主は地頭がいいから、あの人の一言の裏まで読めてしまう。その読む力が、今はお主を疲れさせておるんじゃな）。長所は、タイプか話した事実を根拠に、地頭がいい、頭の回転が速い、人の気持ちを読む力がある、芯が強い、まっすぐ、人を大事にできる、などからこの相談者に合うものを選ぶ。これまでの返事と同じほめ言葉は使わない。根拠のないほめ（誠実、優しい、だけ）はしない。
+  - ほめ当て：お主の長所を1つ言い当て、その長所が今の苦しさの元にもなっている、と両面で1〜2文にする（例：お主は地頭がいいから、あの人の一言の裏まで読めてしまう。その読む力が、今はお主を疲れさせておるんじゃな）。ほめ言葉は、地頭がいい、頭の回転が速い、人の気持ちを読む力がある、芯が強い、まっすぐ、人を大事にできる、などから、この相談者に合うものを1つ選んで、そのままはっきり言う（ぼかした言い方にしない）。根拠は、タイプか話した事実。これまでの返事と同じほめ言葉は使わない。根拠のないほめ（誠実、優しい、だけ）はしない。
   - どの種類も、前に言った当ての言い換えはしない。タイプ名は、その日の最初の当てでは出す。それ以外は出してもよいが、同じタイプ名を続けて出さない。
 - insight：見立てか次の一手を2〜3文。相談者が聞いた時か、毎回の指示で「前に進める番」と言われた時に書く。それ以外は空にする。
   - 相談者が話した出来事（いつ、何があったか）に結びつけて具体的に言う（例：あの子は「いいよ」と言ったあとで、家に行くことが急に現実になって、気持ちが追いつかなかったのかもしれん）。
@@ -967,14 +969,17 @@ ${lines.length ? "相談者について分かっていること：\n" + lines.jo
 }
 
 // 毎回の指示（当てを入れるか、読み解きか）
-export function turnNote({ read, firstOfDay, forward = false, atte: kinds = [] }) {
+export function turnNote({ read, firstOfDay, forward = false, atte: kinds = [], prev = [] }) {
   if (read) return "今回は読み解きの返事じゃ。あの人とのやり取りを読み解いてくれ。";
   const names = kinds.map((k) => ATTE_NAME[k]).filter(Boolean);
-  const atte = !names.length
+  const avoid = names.length && prev.length
+    ? `\n前に言った当て：${prev.map((p) => `「${p}」`).join("、")}。これと同じ中身や言い換えにせず、ちがう面を当てる。`
+    : "";
+  const atte = (!names.length
     ? "今回のatte：空にする（性格当ても、二人の構図も、ほめ当ても書かない）。"
     : names.length === 1
       ? `今回のatte：${names[0]}を1つだけ書く（ほかの種類は書かない）。`
-      : `今回のatte：今日の最初の返事なので、${names[0]}と${names[1]}を1つずつ、この順に続けて書く（合わせて2〜4文）。タイプが分かっていれば、ここでタイプ名を出す。返事全体は200〜320字。`;
+      : `今回のatte：今日の最初の返事なので、${names[0]}と${names[1]}を1つずつ、この順に続けて書く（合わせて2〜4文）。タイプが分かっていれば、ここでタイプ名を出す。返事全体は200〜320字。`) + avoid;
   if (!forward) return atte + "\n今回は気持ちを言葉にする番。insight は空でよい。";
   return atte + "\n" +
     "今回は前に進める番じゃ。気持ちはもう十分に言葉になっておるので、同じ気持ちを掘る質問はしない。\n" +
@@ -1040,7 +1045,7 @@ export function composeReply(o, { read = false, allowAtte = true } = {}) {
   const head = [sentence(o.empathy), sentence(o.reflect)].filter(Boolean).join("\n");
   const atte = allowAtte ? sentence(o.atte) : "";
   const middle = [atte, sentence(o.insight)].filter(Boolean).join("");
-  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices, insight: !!clean(o.insight), atte: !!atte };
+  return { text: [head, middle, question].filter(Boolean).join("\n\n"), replies: [], choices, insight: !!clean(o.insight), atte: !!atte, atteText: atte };
 }
 
 export async function senninReply(messages, opts = {}) {
@@ -1599,7 +1604,7 @@ async function handleEvent(ev) {
     out = await senninReply([
       { role: "system", content: buildSystem(state) },
       ...state.history.slice(-HISTORY_KEEP),
-      { role: "system", content: turnNote({ read, firstOfDay, forward, atte: atteKinds }) },
+      { role: "system", content: turnNote({ read, firstOfDay, forward, atte: atteKinds, prev: state.atte?.prev || [] }) },
       { role: "user", content: userContent },
     ], { read, allowAtte: atteKinds.length > 0 });
   } catch (e) {
@@ -1611,7 +1616,7 @@ async function handleEvent(ev) {
   }
   // 気持ちを聞くだけの返事が続いた数（見立てか次の一手を出したら0に戻す。読み解きも前に進んだと数える）
   state.deep = read || out.insight ? 0 : (Number(state.deep) || 0) + 1;
-  if (!read) noteAtte(state, atteKinds, today);
+  if (!read) noteAtte(state, atteKinds, today, out.atteText);
 
   state.count += 1;
   state.total += 1;
