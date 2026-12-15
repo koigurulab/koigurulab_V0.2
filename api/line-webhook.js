@@ -983,7 +983,7 @@ export function turnNote({ read, firstOfDay, forward = false, atte: kinds = [], 
   if (read) return "今回は読み解きの返事じゃ。あの人とのやり取りを読み解いてくれ。";
   const names = kinds.map((k) => ATTE_NAME[k]).filter(Boolean);
   const avoid = (names.length && prev.length
-    ? `\n前に言った当て：${prev.map((p) => `「${p}」`).join("、")}。これと同じ中身や言い換えにせず、ちがう面を当てる。`
+    ? `\n前に言った当て：${prev.map((p) => `「${p}」`).join("、")}。これと同じ中身や言い換えにせず、同じ出来事を根拠にもせず、ちがう面を当てる。`
     : "") + (kinds.includes("praise") && words.length
     ? `\nほめ当てのほめ言葉は、「${words.join("」か「")}」のうち、この相談者に合う方をそのまま使う。`
     : "");
