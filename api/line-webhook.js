@@ -1249,6 +1249,68 @@ async function remindCron(req, res) {
   return res.status(200).json({ ok: true, dry, backfilled, ...result });
 }
 
+// ───────── オーナー向けの状況（2026/12/17〜） ─────────
+// オーナー（LINE_UNLIMITED_HASHES の人）が自分のLINEから「状況」と送ると、お試し・申し込みの人数を返す。読むだけで何も書き換えない。
+// 数えるのは Redis の koi:line:u:*（180日で消える）。オーナー自身（LINE_UNLIMITED_HASHES）は数えない。会員の状態は最後に相談した時点のもの
+const STATS_RE = /^状況\s*$/;
+async function lineStats(now = Date.now()) {
+  const owners = new Set(env("LINE_UNLIMITED_HASHES").split(",").map((s) => s.trim()).filter(Boolean));
+  const keys = [];
+  let cursor = "0";
+  for (let i = 0; i < 60; i++) {
+    const [next, ks] = await redis(["SCAN", cursor, "MATCH", "koi:line:u:*", "COUNT", "500"]);
+    keys.push(...(ks || []));
+    cursor = String(next);
+    if (cursor === "0") break;
+  }
+  const t = { users: 0, active7: 0, trial: 0, trialNow: 0, trialEnded: 0, trialBack: 0, gift: 0, link: 0, member: 0, list: [] };
+  for (let i = 0; i < keys.length; i += 100) {
+    const part = keys.slice(i, i + 100);
+    const vals = await redis(["MGET", ...part]);
+    part.forEach((k, j) => {
+      const h = userHash(k.slice("koi:line:u:".length));
+      if (owners.has(h) || !vals?.[j]) return;
+      let st;
+      try { st = JSON.parse(vals[j]); } catch { return; }
+      t.users++;
+      const last = Number(st.lastAt || 0);
+      if (last && now - last < 7 * 86400e3) t.active7++;
+      const sub = st.sub || {};
+      const member = SUB_OK.has(sub.status);
+      if (member) t.member++;
+      if (sub.cs || sub.id) t.link++;
+      const lt = st.ltrial;
+      if (!lt) return;
+      const ended = Number(lt.end) <= now;
+      const back = ended && last > Number(lt.end);
+      if (lt.gift) t.gift++;
+      else {
+        t.trial++;
+        if (ended) t.trialEnded++; else t.trialNow++;
+        if (back) t.trialBack++;
+      }
+      t.list.push({ h, start: Number(lt.start), end: Number(lt.end), gift: !!lt.gift, ended, back, link: !!(sub.cs || sub.id), member, total: Number(st.total) || 0 });
+    });
+  }
+  t.list.sort((a, b) => b.start - a.start);
+  return t;
+}
+function statsText(t) {
+  const md = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  const lines = t.list.slice(0, 10).map((x) =>
+    `・${x.h} ${md(x.start)}〜${md(x.end)}${x.gift ? "（贈り物）" : ""} ${x.ended ? "終了" : "お試し中"}` +
+    (x.ended ? (x.back ? "・終了後も相談あり" : "・終了後の相談なし") : "") +
+    (x.member ? "・会員" : x.link ? "・申し込み画面あり" : "") + `・累計${x.total}回`);
+  return "【LINEの状況】（あなたのアカウントは除く）\n" +
+    `記録のある人 ${t.users}人（7日以内に相談 ${t.active7}人）\n` +
+    `お試しを始めた人 ${t.trial}人（お試し中 ${t.trialNow}・終了 ${t.trialEnded}、終了後も相談 ${t.trialBack}）\n` +
+    `贈り物 ${t.gift}人\n` +
+    `月額の申し込み画面を作った人 ${t.link}人\n` +
+    `会員 ${t.member}人` +
+    (lines.length ? "\n\nお試し・贈り物の人（新しい順、最大10人）\n" + lines.join("\n") : "") +
+    "\n\n※会員の状態は、その人が最後に相談した時点のもの。上限に達した回数はスプシの line_limit を見る";
+}
+
 // ───────── オーナーからの贈り物（2026/12/14〜） ─────────
 // オーナー（LINE_UNLIMITED_HASHES の人）が自分のLINEから「ギフト 1a2b3c4d」（日数をつけるなら「ギフト 1a2b3c4d 7」、既定3日・最大14日）と送ると、
 // その人（スプシの token 列の8文字）の相談室をカードなしでひらき、プッシュを1通だけ送る。お試しを使ったことがある人にも贈れる
@@ -1402,6 +1464,12 @@ async function handleEvent(ev) {
 
   const isImage = mtype === "image";
   const text = isImage ? "" : String(ev.message.text || "").trim().slice(0, 1500);
+  if (!isImage && STATS_RE.test(text) && isUnlimited(uid)) {
+    let msg;
+    try { msg = statsText(await lineStats()); } catch (e) { console.error("[LINE] stats failed", String(e)); msg = "数えられませんでした（Redis に聞けなかった）。"; }
+    await reply(ev.replyToken, [textMsg(msg)]);
+    return;
+  }
   const gift = !isImage && GIFT_RE.exec(text);
   if (gift && isUnlimited(uid) && subEnabled()) {
     await handleGift(ev.replyToken, gift[1], gift[2]);
