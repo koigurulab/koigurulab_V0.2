@@ -1,4 +1,5 @@
 import { modelFor, chatParams, openaiChat } from "./_openai.js";
+import { checkPaid, allowUse } from "./_paid.js";
 
 // 長い生成があるので上限を明示（Vercel の上限 300 秒）
 export const config = { maxDuration: 300 };
@@ -11,16 +12,19 @@ export default async function handler(req, res) {
     if (!rawKey) return res.status(500).send("Missing OPENAI_API_KEY");
     const apiKey = rawKey.trim();
 
-    // tier対応: body が { summaryJson, tier } の場合と、直接 summaryJson の場合の両方に対応
-    let summaryJson = req.body || {};
-    let tier = "480";
-    if (summaryJson.summaryJson && typeof summaryJson.summaryJson === "object") {
-      tier = String(summaryJson.tier || "480");
-      summaryJson = summaryJson.summaryJson;
-    }
+    // body: { summaryJson, tier, session_id, token }
+    const body = req.body || {};
+    const summaryJson = body.summaryJson;
     if (!summaryJson || typeof summaryJson !== "object") {
-      return res.status(400).send("Invalid body. Expected summaryJson object.");
+      return res.status(400).send("Invalid body. Expected { summaryJson, session_id, token }.");
     }
+
+    // 支払いを Stripe で確かめてから書く（2026/12/18〜。前は summaryJson さえあれば誰でも呼べた）。
+    // プランは画面から来た tier ではなく、実際に支払われた金額で決める
+    const paid = await checkPaid(body.session_id, body.token);
+    if (!paid.ok) return res.status(paid.status).send("payment required: " + paid.reason);
+    if (!(await allowUse("report", body.session_id, 6))) return res.status(429).send("too many generations for this purchase");
+    const tier = paid.tier;
 
     // クライアントが扱いやすいよう text/plain でチャンク送出
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
