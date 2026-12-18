@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="仙人の数字">
+<meta name="theme-color" content="#fff7f5">
+<link rel="apple-touch-icon" href="/assets/senin_320.webp">
+<title>仙人の数字</title>
+<!-- オーナー専用のファネル進捗（2026/12/18〜）。数字は /api/log?action=funnel（api/_funnel.js）。GA4 は入れない（自分の訪問を数えないため） -->
+<style>
+  :root {
+    --accent: #f97373;
+    --bg: #fff7f5;
+    --card: #ffffff;
+    --text: #3a2e2c;
+    --muted: #8a7a77;
+    --bar: #f9a8a8;
+    --bar-prev: #eadcd9;
+    --good: #2f9e6b;
+    --bad: #d9534f;
+    --warn-bg: #fff1e6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    font-size: 15px; line-height: 1.5;
+    padding: max(16px, env(safe-area-inset-top)) 14px 32px;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.05); }
+  .card h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
+  .big { font-size: 26px; font-weight: 700; }
+  .meter { height: 10px; background: var(--bar-prev); border-radius: 6px; overflow: hidden; margin: 8px 0 4px; position: relative; }
+  .meter > i { display: block; height: 100%; background: var(--accent); }
+  .meter > b { position: absolute; top: -3px; width: 2px; height: 16px; background: var(--text); opacity: .5; }
+  .row { margin-bottom: 12px; }
+  .row .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .row .name { font-size: 13px; }
+  .row .num { font-weight: 700; font-size: 16px; white-space: nowrap; }
+  .row .num small { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+  .bar { height: 14px; background: var(--bar); border-radius: 4px; min-width: 2px; }
+  .bar.prev { height: 4px; background: var(--bar-prev); margin-top: 2px; }
+  .rate { font-size: 12px; color: var(--muted); margin: 2px 0 0 2px; }
+  .row.worst .rate { color: var(--bad); font-weight: 700; }
+  .row.worst { background: var(--warn-bg); border-radius: 8px; padding: 6px; margin-left: -6px; margin-right: -6px; }
+  .up { color: var(--good); } .down { color: var(--bad); }
+  .muted { color: var(--muted); font-size: 12px; }
+  .err { background: #fdecec; color: var(--bad); border-radius: 10px; padding: 10px; font-size: 13px; margin-bottom: 12px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; background: var(--accent); color: #fff; }
+  input { font-size: 16px; padding: 10px; border: 1px solid #ddd; border-radius: 10px; width: 100%; margin-bottom: 8px; }
+  .legend { display: flex; gap: 12px; font-size: 11px; color: var(--muted); margin-bottom: 10px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  .legend .c::before { background: var(--bar); } .legend .p::before { background: var(--bar-prev); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>仙人の数字</h1>
+  <div class="sub" id="sub">読み込み中…</div>
+  <div id="app"></div>
+</div>
+<script>
+(function () {
+  var KEY_STORE = "koi_funnel_key";
+  var params = new URLSearchParams(location.search);
+  if (params.get("k")) {
+    localStorage.setItem(KEY_STORE, params.get("k"));
+    params.delete("k");
+    history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+  }
+  var app = document.getElementById("app");
+  var sub = document.getElementById("sub");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  var yen = function (n) { return n == null ? "—" : "¥" + Number(n).toLocaleString("ja-JP"); };
+  var num = function (n) { return n == null ? "—" : Number(n).toLocaleString("ja-JP"); };
+  var md = function (s) { return s ? Number(s.slice(5, 7)) + "/" + Number(s.slice(8, 10)) : ""; };
+
+  function askKey(msg) {
+    app.textContent = "";
+    sub.textContent = "";
+    var c = el("div", "card");
+    c.appendChild(el("h2", null, msg || "合言葉を入れてください"));
+    var i = el("input"); i.type = "password"; i.autocomplete = "current-password";
+    var b = el("button", null, "ひらく");
+    b.addEventListener("click", function () { localStorage.setItem(KEY_STORE, i.value.trim()); load(false); });
+    c.appendChild(i); c.appendChild(b);
+    app.appendChild(c);
+  }
+
+  function diff(cur, prev) {
+    if (cur == null || prev == null) return null;
+    var d = cur - prev;
+    var s = el("small", d > 0 ? "up" : d < 0 ? "down" : "", (d > 0 ? "↑" : d < 0 ? "↓" : "→") + Math.abs(d));
+    return s;
+  }
+
+  function render(d) {
+    app.textContent = "";
+    var t = new Date(d.generated_at);
+    sub.textContent = "直近7日 " + md(d.ranges.cur[0]) + "〜" + md(d.ranges.cur[1]) +
+      "（前の7日 " + md(d.ranges.prev[0]) + "〜" + md(d.ranges.prev[1]) + "） ・ " +
+      t.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " 時点" +
+      (d.cached ? "" : "");
+
+    if (d.errors && d.errors.length) {
+      app.appendChild(el("div", "err", "一部の数字が取れませんでした：" + d.errors.join(" / ")));
+    }
+
+    // 今月
+    var m = d.month;
+    var mc = el("div", "card");
+    mc.appendChild(el("h2", null, Number(m.key.slice(5)) + "月のWeb売上（" + m.days_passed + "/" + m.days_in_month + "日）"));
+    var big = el("div", "big", yen(m.revenue));
+    mc.appendChild(big);
+    if (m.target && m.revenue != null) {
+      var pct = Math.round((m.revenue / m.target.plan.web) * 100);
+      var meter = el("div", "meter");
+      var fill = el("i"); fill.style.width = Math.min(100, pct) + "%";
+      var mark = el("b"); mark.style.left = Math.min(100, (m.days_passed / m.days_in_month) * 100) + "%";
+      meter.appendChild(fill); meter.appendChild(mark);
+      mc.appendChild(meter);
+      mc.appendChild(el("div", "muted",
+        "目標 " + yen(m.target.plan.web) + " の " + pct + "%（縦線＝今日の位置）・修正ライン " + yen(m.target.floor.web) +
+        "・残りは1日 " + yen(m.need_per_day) + " で届く"));
+      mc.appendChild(el("div", "muted",
+        "購入 " + num(m.purchases) + "件 ・ 無料レポート " + num(m.free_reports) + " / 目標 " + num(m.target.plan.free) + "人"));
+    } else {
+      mc.appendChild(el("div", "muted", "購入 " + num(m.purchases) + "件 ・ 無料レポート " + num(m.free_reports) + "人（目標は2027年1月から）"));
+    }
+    app.appendChild(mc);
+
+    // ファネル
+    var fc = el("div", "card");
+    fc.appendChild(el("h2", null, "直近7日のファネル（人数）"));
+    var lg = el("div", "legend"); lg.appendChild(el("span", "c", "直近7日")); lg.appendChild(el("span", "p", "前の7日"));
+    fc.appendChild(lg);
+    var cur = d.cur.steps, prev = d.prev.steps;
+    var max = Math.max.apply(null, cur.concat(prev).map(function (s) { return s.users || 0; }).concat([1]));
+    // 一番落ちている段（前の段が5人以上ある段の中で、通過率が一番低いところ）
+    var worst = -1, worstRate = 2;
+    for (var i = 1; i < cur.length; i++) {
+      var a = cur[i - 1].users, b = cur[i].users;
+      if (a == null || b == null || a < 5) continue;
+      var r = b / a;
+      if (r < worstRate) { worstRate = r; worst = i; }
+    }
+    cur.forEach(function (s, i) {
+      var row = el("div", "row" + (i === worst ? " worst" : ""));
+      var top = el("div", "top");
+      top.appendChild(el("span", "name", s.label));
+      var n = el("span", "num", num(s.users));
+      var df = diff(s.users, prev[i] && prev[i].users);
+      if (df) n.appendChild(df);
+      top.appendChild(n);
+      row.appendChild(top);
+      var bar = el("div", "bar"); bar.style.width = ((s.users || 0) / max * 100) + "%";
+      var pbar = el("div", "bar prev"); pbar.style.width = (((prev[i] && prev[i].users) || 0) / max * 100) + "%";
+      row.appendChild(bar); row.appendChild(pbar);
+      if (i > 0) {
+        var a = cur[i - 1].users, pa = prev[i - 1] && prev[i - 1].users, pb = prev[i] && prev[i].users;
+        var txt = "前の段から " + (a ? Math.round((s.users || 0) / a * 1000) / 10 + "%" : "—") +
+          "（前の7日 " + (pa ? Math.round((pb || 0) / pa * 1000) / 10 + "%" : "—") + "）" +
+          (i === worst ? " ← 一番落ちている" : "");
+        row.appendChild(el("div", "rate", txt));
+      }
+      fc.appendChild(row);
+    });
+    fc.appendChild(el("div", "muted",
+      "売上 直近7日 " + yen(d.cur.revenue) + "（前の7日 " + yen(d.prev.revenue) + "）。人数はGA4の総ユーザー数、購入と売上はStripeの有料レポート（LINEの月額は入れていない）。GA4は数時間遅れることがある"));
+    app.appendChild(fc);
+
+    var rb = el("button", null, "最新にする");
+    rb.addEventListener("click", function () { load(true); });
+    app.appendChild(rb);
+  }
+
+  function load(refresh) {
+    var key = localStorage.getItem(KEY_STORE);
+    if (!key) return askKey();
+    sub.textContent = "読み込み中…";
+    fetch("/api/log?action=funnel" + (refresh ? "&refresh=1" : ""), { headers: { "X-Funnel-Key": key } })
+      .then(function (r) {
+        if (r.status === 401) { localStorage.removeItem(KEY_STORE); askKey("合言葉が違います"); return null; }
+        return r.json();
+      })
+      .then(function (d) {
+        if (!d) return;
+        if (!d.cur) { app.textContent = ""; app.appendChild(el("div", "err", "数字を取れませんでした。少したってから開き直してください")); sub.textContent = ""; return; }
+        render(d);
+      })
+      .catch(function () { app.textContent = ""; app.appendChild(el("div", "err", "通信に失敗しました")); sub.textContent = ""; });
+  }
+  load(false);
+})();
+</script>
+</body>
+</html>

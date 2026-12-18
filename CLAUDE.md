@@ -69,6 +69,9 @@ LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任�
 LINE_OWNER_USER_ID      # 購入の知らせを送るオーナーのLINEユーザーID（任意、カンマ区切り。空なら LINE_UNLIMITED_HASHES の人がLINEで話した時に覚えたID）
 STRIPE_PRICE_ID_LINE_SUB # LINE仙人の月額（仙人の相談室 ¥980/月）。入れると月額の案内が始まる。空なら先行登録のまま
 LINE_LAUNCH_NOTICE      # "1" の間だけ、先行登録した人へ月額開始のお知らせを送れる（GET /api/line-webhook?notify=waitlist、dry=1 で人数だけ）。1人1回
+FUNNEL_KEY              # オーナー専用のファネル進捗（/funnel.html）の合言葉。初回だけ /funnel.html?k=合言葉 で開くと端末に覚える（2026/12/18〜）
+GA4_PROPERTY_ID         # 同上。GA4 のプロパティID（520220861）
+GA4_SA_JSON             # 同上。GA4 で「閲覧者」にしたサービスアカウントの鍵 JSON（そのまま or base64）
 LINE_BROADCAST_NOTICE   # "1" の間だけ、友だち全員へ相談室のお知らせを一斉送信できる（GET /api/line-webhook?notify=all）。1回だけ。下見 ?notify=all&dry=1（友だち数・今月の残り通数）は LINE_LAUNCH_NOTICE=1 で動く
 LINE_REPLY_MODEL / LINE_REPLY_EFFORT     # LINE仙人の返事（任意。既定 gpt-6-luna / low）
 LINE_READ_MODEL / LINE_READ_EFFORT       # LINE仙人の読み解き（任意。既定 gpt-6.1-terra / low）
@@ -365,6 +368,7 @@ ga_purchase_sent_${sid}   # GA4 purchase イベント重複防止
 - Vercel は Hobby のまま（関数は12個で上限ちょうど。api/ にファイルを増やすとデプロイが失敗するので、増やす時は既存の関数にまとめる）。利益が確かめられたら Pro にする
 
 ### Webのファネル（週次、2026/12/10 オーナーが任せた）
+- ファネル進捗ページ（2026/12/18〜）：/funnel.html（noindex、合言葉 FUNNEL_KEY）。GET /api/log?action=funnel（関数の上限のため log.js に同居、中身は api/_funnel.js）が GA4 Data API（session_start → chat_view → free_report_shown → paywall_shown → begin_checkout の総ユーザー数、直近7日・前の7日・今月）と Stripe（metadata.product=koiguru_paid_report の支払い済み）を集計、10分キャッシュ。月の目標は kpi/targets.csv の web_revenue を _funnel.js の TARGETS に写してある（targets.csv を変えたら揃える）。運用中に Claude は動かない
 - GA4（恋ぐるラボ G-PMRW6LK7YG）の「データ探索 → 目標到達プロセス」に、view_lp → click_start_free → chat_view → intake_complete → free_report_shown → paywall_shown → begin_checkout → purchase を順に並べて保存し（名前：週次ファネル）、毎週7日分を前の週と並べて、一番落ちている段を見る。10秒診断（start.html）は view_start → select_mbti → show_quick_result → click_continue → chat_view
 - 見方（2026/12/12〜。データ探索は作らず、ふつうのレポートで足りる）：GA4（恋ぐるラボ p520220861）のレポート → ユーザー エンゲージメント → イベント。期間を直近7日（前日まで）にし、比較をオンにして前の期間と並べ、1ページ100行にする。各イベントの総ユーザー数を段ごとに見る。内蔵ブラウザはGA4にログイン済み
 - 12/12の週次（12/5〜12/11、かっこ内は前の7日）：view_start 193（108）→ click_continue 167（89）→ chat_view 176（100）→ intake_complete 127（70）→ free_report_shown 88（49）→ paywall_shown 88（50）→ click_buy 0（2）→ begin_checkout 0（2）→ purchase 0（2）。LPから入る人（view_lp）は28人で、ほとんどは10秒診断から
