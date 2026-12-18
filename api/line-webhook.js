@@ -1573,6 +1573,8 @@ async function handleEvent(ev) {
 
   const isImage = mtype === "image";
   const text = isImage ? "" : String(ev.message.text || "").trim().slice(0, 1500);
+  // 購入の知らせ（api/_paid.js）の送り先として、オーナーのLINEのIDを覚える（LINE_OWNER_USER_ID が空の時に使う。2026/12/18〜）
+  if (isUnlimited(uid)) await redis(["SADD", "koi:line:owner_uids", uid]).catch(() => {});
   if (!isImage && STATS_RE.test(text) && isUnlimited(uid)) {
     let msg;
     try { msg = statsText(await lineStats()); } catch (e) { console.error("[LINE] stats failed", String(e)); msg = "数えられませんでした（Redis に聞けなかった）。"; }

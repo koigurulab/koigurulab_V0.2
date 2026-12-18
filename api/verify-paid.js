@@ -4,6 +4,14 @@
 //   ...paid-success.html?token=...&session_id={CHECKOUT_SESSION_ID}
 // を付けていること（session_id がURLに来る）
 
+import { notifyPurchase } from "./_paid.js";
+
+// Stripe の Webhook もここで受ける（Vercel Hobby は関数12個が上限なので、新しいファイルにせず同居させる。2026/12/18〜）
+// Stripe の管理画面で、エンドポイント {本番URL}/api/verify-paid に checkout.session.completed と
+// checkout.session.async_payment_succeeded を送るよう登録する。届いた中身は信じず、session の id で Stripe に聞き直すので、
+// 署名の秘密鍵は要らない（偽の通知では、本当に支払い済みの購入しか知らせられず、同じ購入は1回しか知らせない）
+const WEBHOOK_TYPES = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
+
 // 決済後の画面に設計図が無い時（別のブラウザで戻った時など）、支払いを確かめてから、
 // create-checkout-session が7日間置いた設計図（koi:paidsrc:{token}）を返す（restore: true の時だけ）
 const KV_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim();
@@ -36,6 +44,23 @@ export default async function handler(req, res) {
     const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
     if (!stripeSecretKey) {
       return res.status(500).json({ ok: false, error: "Missing STRIPE_SECRET_KEY" });
+    }
+
+    // Stripe の Webhook（event オブジェクト）
+    if (req.body && req.body.object === "event") {
+      const ev = req.body;
+      const sid = ev.data?.object?.id;
+      if (!WEBHOOK_TYPES.has(ev.type) || typeof sid !== "string" || !/^cs_[A-Za-z0-9_]{10,200}$/.test(sid)) {
+        return res.status(200).json({ received: true, ignored: true });
+      }
+      try {
+        const result = await notifyPurchase(sid);
+        return res.status(200).json({ received: true, result });
+      } catch (e) {
+        // Stripe に聞けなかった時は 500 を返し、Stripe にやり直してもらう
+        console.error("[verify-paid] webhook failed", String(e));
+        return res.status(500).json({ received: false });
+      }
     }
 
     const { session_id, token, restore } = req.body || {};

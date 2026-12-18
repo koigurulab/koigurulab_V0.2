@@ -1,4 +1,5 @@
 import { modelFor, chatParams, openaiChat } from "./_openai.js";
+import { checkPaid, allowUse } from "./_paid.js";
 
 // 長い生成があるので上限を明示（Vercel の上限 300 秒）
 export const config = { maxDuration: 300 };
@@ -14,12 +15,17 @@ export default async function handler(req, res) {
     if (!rawKey) return res.status(500).json({ error: "Missing OPENAI_API_KEY" });
     const apiKey = rawKey.trim();
 
-    const { summaryJson, tier, reportText } = req.body || {};
+    const { summaryJson, reportText, session_id, token } = req.body || {};
     if (!summaryJson || typeof summaryJson !== "object") {
-      return res.status(400).json({ error: "Invalid body. Expected { summaryJson, tier }" });
+      return res.status(400).json({ error: "Invalid body. Expected { summaryJson, session_id, token }" });
     }
 
-    const tierStr = String(tier || "980");
+    // 支払いを Stripe で確かめてから作る（2026/12/18〜）。プランは実際に支払われた金額で決める
+    const paid = await checkPaid(session_id, token);
+    if (!paid.ok) return res.status(paid.status).json({ error: "payment required", reason: paid.reason });
+    if (!(await allowUse("tools", session_id, 8))) return res.status(429).json({ error: "too many generations for this purchase" });
+
+    const tierStr = paid.tier;
     if (tierStr !== "980" && tierStr !== "1980" && tierStr !== "3980") {
       return res.status(400).json({ error: "tier must be 980, 1980 or 3980" });
     }

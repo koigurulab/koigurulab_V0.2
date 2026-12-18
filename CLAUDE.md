@@ -66,6 +66,7 @@ LINE_CHANNEL_SECRET     # LINE仙人：Webhookの署名検証（2026/12〜）
 LINE_CHANNEL_ACCESS_TOKEN # LINE仙人：返信・考え中の表示
 KV_REST_API_URL / KV_REST_API_TOKEN # Upstash Redis（LINE仙人の記憶・1日の回数・引き継ぎの合言葉）。Vercelの連携で自動設定
 LINE_UNLIMITED_HASHES   # LINE仙人：回数の上限をかけない人（任意、テスト用）
+LINE_OWNER_USER_ID      # 購入の知らせを送るオーナーのLINEユーザーID（任意、カンマ区切り。空なら LINE_UNLIMITED_HASHES の人がLINEで話した時に覚えたID）
 STRIPE_PRICE_ID_LINE_SUB # LINE仙人の月額（仙人の相談室 ¥980/月）。入れると月額の案内が始まる。空なら先行登録のまま
 LINE_LAUNCH_NOTICE      # "1" の間だけ、先行登録した人へ月額開始のお知らせを送れる（GET /api/line-webhook?notify=waitlist、dry=1 で人数だけ）。1人1回
 LINE_BROADCAST_NOTICE   # "1" の間だけ、友だち全員へ相談室のお知らせを一斉送信できる（GET /api/line-webhook?notify=all）。1回だけ。下見 ?notify=all&dry=1（友だち数・今月の残り通数）は LINE_LAUNCH_NOTICE=1 で動く
@@ -641,7 +642,8 @@ IAP:            expo-in-app-purchases
 0. **設計図の時間切れ（2026/12/6 14:10 に1回、/api/paid-summary が300秒で止まった）**: 原因は特定できず（Hobbyはログが1時間で消える）。OpenAIの遅れか、出力の上限なしで書き続けたかのどちらか。両方に効くよう、_openai.js の openaiJSON で1回110秒で打ち切って1回やり直す（5xx・429・時間切れ・JSON破損のみ）＋出力の上限16,000（推論込み20,000）。付録（/api/paid-tools）にも上限20,000（推論込み24,000）をつけた。あきらめた時は console.error を出すので get_runtime_errors に残る
 0. **無料レポートの時間切れ（2026/12/11 1:50〜2:00 に2回、/api/free-report-stream が300秒で止まった）**: 止まると通信が切れて画面がエラーになり、購入画面に進めない。原因は特定できず。同日、出力の上限10,000、最初の文字が45秒来なければ CHAT のモデル（gpt-6-luna）で1回やり直し、書き始めて45秒止まった時と270秒たった時はそこまでで締めの一言を足して終える（購入画面へは進む）ようにした。止まった時は console.error（[free-report-stream] … stopped: no_first/stall/deadline）が get_runtime_errors に残る
    - 12/15 01:25 JST、書き始めて816字（約18秒）のところで OpenAI との通信が切れ（stopped: error … terminated）、その人の無料レポートは【はじめに】の途中＋締めの断り書きだけになった（【有料版で分かること】も出ていない）。ブランチ claude/free-report-resume：書き始めてから切れた（error）・止まった（stall）時は、書いたところまでを assistant として渡し、同じモデルで1回だけ続きを書かせる（残り時間が FIRST_TOKEN_MS 以上ある時だけ。deadline では頼まない）。続きが書けた時は console.warn（get_runtime_errors には出ない）、続きも止まった時は console.error（… → resume stopped: …）。仮のテスト /home/claude/tests/free_report_resume.test.mjs（7本）。12/15 09:3x JST オーナーOK（「マージして」）で main へ。本物のモデルでの確認（12/15 11時台、オーナーの依頼）：確認用ブランチ claude/free-report-resume-check（main に入れない。本番以外で GET ?check=run&cut=N だけ動き、テストモードBの相談内容で設計図→無料レポートを N 字でわざと切る。ブランチの削除はこの環境から拒否されたので残っている）で、gpt-6.1-terra を800字（2回）・1,700字・2,500字で切った。4回とも、つなぎ目は自然（見出しの途中「【0章】｜お主の恋の5つのクセ」、文の途中「相手を大事にする｜からこそ」「待っている間にも｜、お主自身の」から続いた）。同じ文の繰り返し・見出しのやり直し・前置きや断り書きは0、【有料版で分かること】（その人の問いつき）と最後の一言まで出た。全体は3,068〜3,410字、続きを含めて47〜52秒。止まった（stall）時も同じ続き書きの流れだが、わざと止める試しはしていない。続きが働いた時は warn なので、毎朝の見回りでは「resume stopped」のエラーが出ていないかを見る
-0. **有料APIに決済確認がない**: /api/paid-report と /api/paid-tools は summaryJson さえあれば誰でも呼べる（決済後ページ側はStripeで検証済み）。必要ならAPI側でもsession_idを検証する
+0. **有料APIの決済確認（2026/12/18〜）**: /api/paid-report と /api/paid-tools は session_id と token を受け取り、Stripe で支払い済みを確かめてから書く（api/_paid.js の checkPaid）。プランは画面の tier ではなく支払われた金額で決める。1つの購入で本文6回・付録8回まで（Redis koi:paiduse:、つながらない時は止めない）
+0. **購入の知らせ（Stripe Webhook、2026/12/18〜）**: 決済後の画面に戻らないと完全版も購入ログも出なかった（Webhookが無かった）。関数12個の上限があるので Webhook は /api/verify-paid が兼ねる（body.object==="event"）。checkout.session.completed / async_payment_succeeded を受けると、session を Stripe に聞き直し、有料レポートの支払い済みなら1回だけ（koi:paidnotice:）オーナーのLINEに「金額・プラン・支払い方法・購入者のメール・受け取りURL」をプッシュし、スプシに purchase_server を送る（ブラウザの purchase との差＝決済後の画面に戻らなかった購入）。送り先は LINE_OWNER_USER_ID、空なら LINE_UNLIMITED_HASHES の人がLINEで話した時に覚えた koi:line:owner_uids。Stripe の管理画面でエンドポイント登録が要る
 0. **プライバシーポリシー・特商法表記が未掲載**: 相談内容（悩み・心の状態）を /api/log 経由でGoogleスプレッドシートに保存している
 
 1. **sennin-icon.png が 1.3MB**: アプリ用に圧縮が必要

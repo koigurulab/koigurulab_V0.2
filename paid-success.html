@@ -872,7 +872,7 @@
   }
 
   // 付録を作り直す（本文はできたが、付録の生成中に画面を閉じた人向け）
-  async function resumeTools(token, saved, statusTextEl) {
+  async function resumeTools(token, sessionId, saved, statusTextEl) {
     const tier = String(saved.tier || "");
     if (!["980", "1980", "3980"].includes(tier)) return false;
     const summaryJson = loadSummary(token);
@@ -882,7 +882,7 @@
       const toolsRes = await fetch("/api/paid-tools", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ summaryJson, tier, reportText: saved.text }),
+        body: JSON.stringify({ summaryJson, tier, reportText: saved.text, session_id: sessionId, token }),
       });
       if (!toolsRes.ok) return false;
       const toolsData = await toolsRes.json();
@@ -1131,7 +1131,7 @@
       if (saved.tools) renderAppendix(saved.tools, saved.tier || tier);
       statusTextEl.textContent = "この端末に保存してある完全版じゃ。何度でも読み返すがよい。";
       if (!saved.tools && ["980", "1980", "3980"].includes(String(saved.tier || ""))) {
-        resumeTools(token, saved, statusTextEl).then((ok) => {
+        resumeTools(token, sessionId, saved, statusTextEl).then((ok) => {
           statusTextEl.textContent = ok
             ? "付録もそろったぞ。何度でも読み返すがよい。"
             : "この端末に保存してある完全版じゃ。付録は作れんかったので、時間をおいてもう一度開いてみておくれ。";
@@ -1349,7 +1349,7 @@ B）Aができない／設計図が消えている（最後の手段）
       const res = await fetch("/api/paid-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ summaryJson, tier }),
+        body: JSON.stringify({ summaryJson, tier, session_id: sessionId, token }),
       });
 
       if (!res.ok) {
@@ -1377,7 +1377,7 @@ B）Aができない／設計図が消えている（最後の手段）
           const toolsRes = await fetch("/api/paid-tools", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ summaryJson, tier, reportText: outEl.textContent }),
+            body: JSON.stringify({ summaryJson, tier, reportText: outEl.textContent, session_id: sessionId, token }),
           });
           if (toolsRes.ok) {
             const toolsData = await toolsRes.json();
