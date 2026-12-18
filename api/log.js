@@ -4,8 +4,24 @@
 //   intake_complete   : インテーク完了（profile情報）
 //   free_report_shown : 無料レポート表示（profile + report本文）
 //   purchase          : 購入完了（profile + tier/price/plan_name）
+// GET ?action=funnel : オーナー専用のファネル進捗（funnel.html）。関数12個の上限があるのでここに同居（api/_funnel.js）
+
+import { buildFunnel, keyOk } from "./_funnel.js";
 
 export default async function handler(req, res) {
+  if (req.method === "GET" && req.query?.action === "funnel") {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Robots-Tag", "noindex");
+    if (!keyOk(req.headers["x-funnel-key"])) return res.status(401).json({ ok: false, error: "unauthorized" });
+    try {
+      const data = await buildFunnel({ refresh: req.query.refresh === "1" });
+      return res.status(200).json(data);
+    } catch (e) {
+      console.error("[funnel] failed", String(e));
+      return res.status(500).json({ ok: false, error: "failed" });
+    }
+  }
+
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
